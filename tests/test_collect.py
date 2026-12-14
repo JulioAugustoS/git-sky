@@ -266,7 +266,7 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(set(t), {"commits", "prs_opened", "prs_merged", "merge_rate", "prs_reviewed",
                                   "reviews", "issues", "repos", "lines_added", "lines_deleted",
                                   "contributions"})
-        self.assertEqual(d["version"], "0.2.0")
+        self.assertEqual(d["version"], "0.2.1")
         self.assertEqual(d["year"], 2026)
         self.assertEqual(d["tz"], TZ)
         self.assertEqual(d["window"],
