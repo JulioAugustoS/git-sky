@@ -1,0 +1,914 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>git-sky · o ano em órbita</title>
+<style>
+/*__GITSKY_FONTS__*/
+</style>
+<style>
+/* ==========================================================================
+   1. Tokens — direção "Observatório"
+   ========================================================================== */
+:root {
+  --abyss: #020208;      /* fundo mais profundo */
+  --deep: #07081a;       /* meio do gradiente */
+  --indigo: #1a1c3a;     /* brilho no topo do céu */
+  --star: #ece4cc;       /* texto e estrelas */
+  --dim: rgba(236, 228, 204, .66);
+  --faint: rgba(236, 228, 204, .40);
+  --orbit: rgba(236, 228, 204, .17);
+  --glow: #f3d9a0;       /* único acento: a coisa mais brilhante de cada cartão */
+  --serif: 'Instrument Serif', 'Times New Roman', serif;
+  --mono: 'JetBrains Mono', ui-monospace, Menlo, monospace;
+}
+
+/* ==========================================================================
+   2. Página (fora do cartão)
+   ========================================================================== */
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: #000003;
+  color: var(--star);
+  font-family: var(--mono);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+.toolbar {
+  flex: none;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 16px;
+  font-size: 12px;
+  letter-spacing: .12em;
+  color: var(--dim);
+}
+.toolbar .mark { font-family: var(--serif); font-style: italic; font-size: 20px; letter-spacing: 0; color: var(--star); }
+.seg { display: inline-flex; border: 1px solid var(--orbit); border-radius: 999px; padding: 3px; }
+.seg button {
+  font: inherit; letter-spacing: .12em; color: var(--dim);
+  background: none; border: 0; border-radius: 999px; padding: 6px 14px; cursor: pointer;
+}
+.seg button[aria-pressed="true"] { background: var(--star); color: var(--abyss); }
+.seg button:focus-visible, .stage:focus-visible, .game button:focus-visible, .credit a:focus-visible {
+  outline: 1px solid var(--glow); outline-offset: 3px;
+}
+.counter { min-width: 4em; text-align: right; font-variant-numeric: tabular-nums; }
+.viewport { flex: 1; min-height: 0; display: grid; place-items: center; padding: 0 16px 16px; }
+body.bare .toolbar, body.bare .chrome { display: none; }
+body.bare .viewport { padding: 0; }
+body.bare .stage { border-radius: 0; box-shadow: none; }
+
+/* ==========================================================================
+   3. Stage — 1080×1920 (stories) ou 1080×1350 (linkedin), escalado via container
+   ========================================================================== */
+.stage {
+  position: relative;
+  container-type: size;
+  overflow: hidden;
+  border-radius: 14px;
+  background: var(--abyss);
+  box-shadow: 0 0 0 1px rgba(236, 228, 204, .06), 0 30px 80px rgba(0, 0, 0, .6);
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: pointer;
+}
+.stage[data-format="stories"]  { --pt: 12.5cqh; --pb: 14.5cqh; --k: 1; }
+.stage[data-format="linkedin"] { --pt: 6.8cqh;  --pb: 6.4cqh;  --k: .86; }
+
+.chrome { position: absolute; z-index: 5; top: 1.6cqh; left: 3.5cqw; right: 3.5cqw; display: flex; gap: .7cqw; pointer-events: none; }
+.chrome i { flex: 1; height: .32cqw; min-height: 2px; border-radius: 1cqw; background: rgba(236, 228, 204, .22); overflow: hidden; }
+.chrome i.on { background: rgba(236, 228, 204, .9); }
+
+/* ==========================================================================
+   4. Cartão — estrutura comum
+   ========================================================================== */
+.card {
+  position: absolute; inset: 0;
+  visibility: hidden;
+  overflow: hidden;
+  background:
+    radial-gradient(130% 75% at var(--gx, 72%) -6%, var(--indigo) 0%, var(--deep) 46%, var(--abyss) 100%);
+  color: var(--star);
+}
+.card.is-active { visibility: visible; }
+.sky { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.frame {
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column;
+  padding: var(--pt) 8cqw var(--pb);
+}
+.head, .foot { flex: none; display: flex; justify-content: space-between; align-items: baseline; gap: 4cqw; }
+.head > :first-child { flex: 1 1 auto; min-width: 0; }
+.head > :last-child, .foot > :first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
+.head > :last-child { flex: 0 1 auto; max-width: 42%; text-align: right; }
+.foot > :first-child { flex: 1 1 auto; min-width: 0; }
+.foot { margin-top: 3.2cqw; }
+.body { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; }
+.body.top { justify-content: flex-start; }
+.body > * { flex-shrink: 0; position: relative; z-index: 1; }
+.body > .vis, .body > .note-box, .body > .mini { flex-shrink: 1; z-index: 0; }
+.foot > :last-child { white-space: nowrap; }
+.foot > .credit { white-space: normal; overflow: visible; }
+.poster .names .lbl { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
+.vis { flex: 1; min-height: 0; position: relative; margin: 3cqw 0; }
+.vis > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+
+/* Tipografia */
+.lbl {
+  font-family: var(--mono); font-weight: 300;
+  font-size: 2.45cqw; line-height: 1.45;
+  letter-spacing: .2em; text-transform: lowercase;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.lbl.strong { color: var(--star); font-weight: 400; }
+.big, .serif {
+  font-family: var(--serif); font-style: italic; font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.big { line-height: .9; letter-spacing: -.012em; padding-right: .14em; margin-left: -.04em; }
+.one { white-space: nowrap; overflow: hidden; overflow-wrap: normal; padding-bottom: .06em; }
+.serif { line-height: 1.12; }
+.sub { font-size: calc(var(--k) * 6.4cqw); color: var(--star); opacity: .86; margin-top: 2.4cqw; }
+.note-line { margin-top: 3cqw; }
+.num { font-variant-numeric: lining-nums; }
+
+/* Linhas de dados (prs, reviews, poster) */
+.rows { margin-top: 4.5cqw; border-top: 1px solid var(--orbit); }
+.row { display: flex; justify-content: space-between; align-items: baseline; gap: 4cqw; padding: 2.2cqw 0; border-bottom: 1px solid var(--orbit); }
+.row .serif { font-size: calc(var(--k) * 7cqw); line-height: 1; white-space: nowrap; }
+
+/* Avatares */
+.av { position: relative; border-radius: 50%; overflow: hidden; flex: none; background: radial-gradient(circle at 35% 30%, #2a2c52, var(--deep)); display: grid; place-items: center; box-shadow: 0 0 0 1px rgba(236, 228, 204, .25); }
+.av img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.av span { font-family: var(--serif); font-style: italic; color: var(--star); line-height: 1; }
+.sun { border-radius: 50%; background: radial-gradient(circle, #fff8e6 0%, var(--glow) 22%, rgba(243, 217, 160, .18) 52%, transparent 70%); }
+
+/* ==========================================================================
+   5. Cartões específicos
+   ========================================================================== */
+/* abertura */
+.system { position: relative; width: 62cqw; aspect-ratio: 1; margin: auto 0 auto 6cqw; }
+.system .ring { position: absolute; inset: 0; border-radius: 50%; border: 1px solid var(--orbit); }
+.system .ring.r2 { inset: 21%; border-color: rgba(236, 228, 204, .11); }
+.system .center { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+.system .moon { position: absolute; left: 85.4%; top: 14.6%; transform: translate(-50%, -50%); }
+.stage[data-format="linkedin"] .system { width: 46cqw; margin-left: 4cqw; }
+.meta { margin-top: 5cqw; display: flex; flex-direction: column; gap: .6cqw; }
+
+/* jogo */
+.game { display: grid; grid-template-columns: 1fr 1fr; gap: 2.6cqw; margin-top: 6cqw; }
+.game button {
+  font-family: var(--serif); font-style: italic; font-size: 9cqw; line-height: 1;
+  color: var(--star); background: rgba(236, 228, 204, .03);
+  border: 1px solid rgba(236, 228, 204, .28); border-radius: 999px;
+  padding: 3.4cqw 2cqw 3.8cqw; cursor: pointer;
+  transition: background .4s, border-color .4s, color .4s, opacity .4s;
+}
+.game button:hover { border-color: var(--star); }
+.game.done button { opacity: .32; cursor: default; }
+.game.done button.right { opacity: 1; background: var(--star); color: var(--abyss); border-color: var(--star); }
+.game.done button.picked:not(.right) { opacity: .7; text-decoration: line-through; text-decoration-thickness: 1px; }
+.verdict { min-height: 1.2em; margin-top: 4cqw; font-size: 6cqw; }
+
+/* linguagens */
+.langs { margin-top: 2cqw; }
+.lang { padding: 1.7cqw 0 2cqw; }
+.lang .top { display: flex; justify-content: space-between; align-items: baseline; gap: 4cqw; }
+.lang .serif { font-size: calc(var(--k) * 7.4cqw); line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: .1em; }
+.lang .bar { position: relative; height: 1px; background: var(--orbit); margin-top: 1.6cqw; }
+.lang .bar b { position: absolute; left: 0; top: -1px; height: 3px; border-radius: 2px; background: var(--star); }
+.lang:first-child .bar b { background: var(--glow); box-shadow: 0 0 1.4cqw rgba(243, 217, 160, .6); }
+
+/* nota */
+.note-box { flex: 1; min-height: 0; overflow: hidden; margin-top: 5cqw; }
+.note-text { font-family: var(--serif); font-style: normal; line-height: 1.32; white-space: pre-line; overflow-wrap: anywhere; color: var(--star); }
+
+/* pôster */
+.poster .who { display: flex; align-items: center; gap: 4cqw; }
+.poster .who .names { min-width: 0; flex: 1; }
+.poster .pname { line-height: 1.05; }
+.poster .title { margin-top: 4cqw; }
+.poster .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0 6cqw; margin-top: 3.5cqw; border-top: 1px solid var(--orbit); }
+.poster .stat { padding: 2.2cqw 0 2cqw; border-bottom: 1px solid var(--orbit); min-width: 0; }
+.poster .stat .big { font-size: 10.5cqw; }
+.poster .mini { margin-top: 4.5cqw; flex: 1 1 auto; min-height: 0; max-height: 30cqw; position: relative; }
+.poster .mini svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.poster .persona-line { margin-top: 3cqw; display: flex; justify-content: space-between; align-items: baseline; gap: 4cqw; }
+.poster .persona-line .serif { font-size: 7cqw; line-height: 1; }
+.stage[data-format="linkedin"] .poster .stats { grid-template-columns: repeat(3, 1fr); gap: 0 4cqw; margin-top: 3.5cqw; }
+.stage[data-format="linkedin"] .poster .stat .big { font-size: 9cqw; }
+.stage[data-format="linkedin"] .poster .title { margin-top: 3.5cqw; }
+.stage[data-format="linkedin"] .poster .mini { display: none; }
+.stage[data-format="linkedin"] .poster .persona-line { margin-top: 3cqw; }
+.credit { display: flex; flex-direction: column; gap: .4cqw; }
+.credit .lbl { font-size: 2.1cqw; letter-spacing: .1em; text-transform: none; }
+.credit a { color: var(--star); text-decoration: none; border-bottom: 1px solid var(--orbit); }
+.poster-actions:empty { display: none; }
+
+/* SVG */
+.sky .st { fill: var(--star); }
+.sky .halo { fill: var(--star); opacity: .07; }
+.orb, .ln { fill: none; stroke: var(--orbit); vector-effect: non-scaling-stroke; stroke-width: 1px; }
+.ln.bright { stroke: rgba(236, 228, 204, .5); }
+.ln.glow { stroke: rgba(243, 217, 160, .55); }
+.dot { fill: var(--star); }
+.dot.glow { fill: var(--glow); }
+.svg-mono { font-family: var(--mono); font-weight: 300; fill: var(--dim); letter-spacing: .12em; }
+.svg-serif { font-family: var(--serif); font-style: italic; fill: var(--star); }
+
+/* ==========================================================================
+   6. Movimento — um único momento de entrada por cartão
+   ========================================================================== */
+@keyframes rise { from { opacity: 0; transform: translateY(2.4cqh); filter: blur(.6cqw); } }
+@keyframes fade { from { opacity: 0; } }
+@keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes twinkle { 0%, 100% { opacity: var(--o, .6); } 50% { opacity: calc(var(--o, .6) * .25); } }
+.card.enter .rv { animation: rise 1.15s cubic-bezier(.16, .84, .24, 1) both; animation-delay: calc(var(--i, 0) * 140ms + 180ms); }
+.card.enter .stars { animation: fade 1.8s ease-out both; }
+.card.enter .orb.drawn { stroke-dasharray: 1; animation: draw 2.6s cubic-bezier(.3, .6, .1, 1) both; animation-delay: .1s; }
+.card.enter .vis { animation: fade 1.6s .35s ease-out both; }
+.tw { animation: twinkle 5.5s ease-in-out infinite; animation-delay: var(--dl, 0s); }
+.stage.static *, .stage.static *::before, .stage.static *::after { animation: none !important; transition: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+</style>
+</head>
+<body>
+<header class="toolbar" data-export-ignore>
+  <span class="mark">git-sky</span>
+  <div class="seg" role="group" aria-label="formato">
+    <button type="button" data-format="stories" aria-pressed="true">stories</button>
+    <button type="button" data-format="linkedin" aria-pressed="false">linkedin</button>
+  </div>
+  <span class="counter" aria-live="polite"></span>
+</header>
+<main class="viewport">
+  <div class="stage" data-format="stories" tabindex="0" aria-roledescription="carrossel" aria-label="cartões do ano">
+    <div class="chrome" data-export-ignore></div>
+  </div>
+</main>
+<script type="application/json" id="gitsky-data">__GITSKY_DATA__</script>
+<script>
+(function () {
+  'use strict';
+
+  /* ========================================================================
+     1. Dados
+     ======================================================================== */
+  var payload = JSON.parse(document.getElementById('gitsky-data').textContent);
+  window.GITSKY = { dados: payload.dados, texts: payload.texts };
+  var D = payload.dados;
+  var T = payload.texts || {};
+  var AV = payload.avatars || {};
+  var INI = payload.initials || {};
+  var t = D.totals || {};
+  var cal = D.calendar || { days: [], active_days: 0, longest_streak: 0, biggest_day: null };
+  var win = D.window || {};
+  var login = (D.person && D.person.login) || 'voce';
+  var org = D.org;
+  var orgName = org ? (org.name || org.login) : 'sua org';
+  var orgOf = org ? 'de ' + orgName : 'da sua org';
+  var orgIn = org ? 'em ' + orgName : 'na sua org';
+
+  var FORMATS = { stories: { w: 1080, h: 1920 }, linkedin: { w: 1080, h: 1350 } };
+  var MONTHS = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+  var MON = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+  var SHIFT = { madrugada: 'de madrugada', manha: 'de manhã', tarde: 'à tarde', noite: 'à noite' };
+  var SVGNS = 'http://www.w3.org/2000/svg';
+  var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function n(v) { return Number(v) || 0; }
+  function fmt(v) { return Math.round(n(v)).toLocaleString('pt-BR'); }
+  function dec(v) { return n(v).toLocaleString('pt-BR', { maximumFractionDigits: 1 }); }
+  function plural(v, one, many) { return n(v) === 1 ? one : many; }
+  function parts(iso) { var p = String(iso || '').split('-'); return { y: +p[0], m: +p[1] - 1, d: +p[2] }; }
+  function longDate(iso) { var p = parts(iso); return p.d + ' de ' + MONTHS[p.m]; }
+  var partialLabel = win.partial ? 'até ' + parts(win.to).d + ' ' + MON[parts(win.to).m] : String(D.year);
+
+  /* PRNG com semente: cada pessoa tem seu próprio céu */
+  function hash(str) { var h = 2166136261 >>> 0; for (var i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h; }
+  function rng(str) {
+    var a = hash(str);
+    return function () {
+      a = (a + 0x6D2B79F5) | 0;
+      var x = Math.imul(a ^ (a >>> 15), 1 | a);
+      x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+      return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  /* ========================================================================
+     2. DOM (sempre textContent; nunca innerHTML com dados)
+     ======================================================================== */
+  function h(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = String(text);
+    return e;
+  }
+  function add(parent) { for (var i = 1; i < arguments.length; i++) if (arguments[i]) parent.appendChild(arguments[i]); return parent; }
+  function sv(tag, attrs, text) {
+    var e = document.createElementNS(SVGNS, tag);
+    for (var k in attrs) if (Object.prototype.hasOwnProperty.call(attrs, k)) e.setAttribute(k, attrs[k]);
+    if (text !== undefined) e.textContent = String(text);
+    return e;
+  }
+  function rv(el, i) { el.classList.add('rv'); el.style.setProperty('--i', i); return el; }
+  function lbl(text, cls) { return h('div', 'lbl' + (cls ? ' ' + cls : ''), text); }
+  function big(text, fs, fsl, one) {
+    var e = h('div', 'big num' + (one === false ? '' : ' one'), text);
+    e.dataset.fit = '1'; e.dataset.fs = fs; e.dataset.fsl = fsl || fs * 0.86;
+    return e;
+  }
+  function serif(text, cls) { return h('div', 'serif' + (cls ? ' ' + cls : ''), text); }
+  function avatar(kind, size) {
+    var box = h('div', 'av');
+    box.style.width = size + 'cqw'; box.style.height = size + 'cqw';
+    if (AV[kind]) {
+      var img = h('img'); img.alt = ''; img.decoding = 'sync'; img.src = AV[kind];
+      box.appendChild(img);
+    } else {
+      var s = h('span', null, INI[kind] || '?'); s.style.fontSize = (size * 0.42) + 'cqw';
+      box.appendChild(s);
+    }
+    return box;
+  }
+  function vis(svg) { var v = h('div', 'vis'); v.appendChild(svg); return v; }
+
+  /* ========================================================================
+     3. Visualizações (SVG)
+     ======================================================================== */
+  function star(g, x, y, r, o, cls) {
+    g.appendChild(sv('circle', { cx: x.toFixed(1), cy: y.toFixed(1), r: r.toFixed(2), 'class': cls || 'dot', opacity: o.toFixed(2) }));
+  }
+  function glint(g, x, y, s) {
+    g.appendChild(sv('circle', { cx: x, cy: y, r: s * 3.2, 'class': 'dot glow', opacity: .08 }));
+    g.appendChild(sv('circle', { cx: x, cy: y, r: s * 1.4, 'class': 'dot glow', opacity: .22 }));
+    g.appendChild(sv('line', { x1: x - s * 9, y1: y, x2: x + s * 9, y2: y, 'class': 'ln glow' }));
+    g.appendChild(sv('line', { x1: x, y1: y - s * 9, x2: x, y2: y + s * 9, 'class': 'ln glow' }));
+    g.appendChild(sv('circle', { cx: x, cy: y, r: s * .55, fill: '#fff8e6' }));
+  }
+
+  function yearDays() {
+    var y = D.year, out = [], d = new Date(Date.UTC(y, 0, 1));
+    while (d.getUTCFullYear() === y) { out.push(d.toISOString().slice(0, 10)); d = new Date(d.getTime() + 864e5); }
+    return out;
+  }
+
+  /* calendário em duas metades; os 7 dias mais brilhantes viram constelação */
+  function calendarSvg(mini) {
+    var counts = {}, max = 0;
+    (cal.days || []).forEach(function (d) {
+      if (String(d.date).slice(0, 4) === String(D.year) && d.date <= win.to) { counts[d.date] = n(d.count); max = Math.max(max, n(d.count)); }
+    });
+    var days = yearDays();
+    var offset = new Date(Date.UTC(D.year, 0, 1)).getUTCDay();
+    var weeks = Math.ceil((offset + days.length) / 7), per = Math.ceil(weeks / 2);
+    var cell = 10, lab = mini ? 0 : 12, gap = mini ? 8 : 10;
+    var blockH = lab + 7 * cell;
+    var W = per * cell, H = blockH * 2 + gap;
+    var svg = sv('svg', { viewBox: '0 0 ' + W + ' ' + H, preserveAspectRatio: 'xMinYMid meet', 'aria-hidden': 'true' });
+    var g = sv('g'); svg.appendChild(g);
+    var pos = {}, lastMonth = -1;
+    days.forEach(function (iso, i) {
+      var w = Math.floor((offset + i) / 7), dow = (offset + i) % 7;
+      var b = w < per ? 0 : 1, col = w - b * per;
+      var x = col * cell + cell / 2, y = b * (blockH + gap) + lab + dow * cell + cell / 2;
+      pos[iso] = [x, y];
+      var m = +iso.slice(5, 7) - 1;
+      if (!mini && m !== lastMonth) {
+        lastMonth = m;
+        g.appendChild(sv('text', { x: col * cell + 1, y: b * (blockH + gap) + 7, 'class': 'svg-mono', 'font-size': 5.4 }, MON[m]));
+      }
+      if (iso > win.to) { g.appendChild(sv('circle', { cx: x, cy: y, r: .55, fill: 'none', stroke: 'rgba(236,228,204,.18)', 'stroke-width': .35 })); return; }
+      var c = counts[iso] || 0;
+      if (!c) { star(g, x, y, .75, .16); return; }
+      var k = Math.sqrt(c / max);
+      star(g, x, y, .85 + 1.85 * k, .4 + .6 * k);
+    });
+    var top = Object.keys(counts).filter(function (k) { return counts[k] > 0; })
+      .sort(function (a, b) { return counts[b] - counts[a] || (a < b ? -1 : 1); }).slice(0, 7).sort();
+    if (top.length > 1) {
+      var pts = top.map(function (iso) { return pos[iso].join(','); }).join(' ');
+      svg.insertBefore(sv('polyline', { points: pts, 'class': 'ln glow', opacity: .8 }), g);
+    }
+    top.forEach(function (iso) {
+      var p = pos[iso], k = Math.sqrt(counts[iso] / max);
+      g.appendChild(sv('circle', { cx: p[0], cy: p[1], r: 4.4 + 3 * k, 'class': 'dot glow', opacity: .12 }));
+      g.appendChild(sv('circle', { cx: p[0], cy: p[1], r: .85 + 1.85 * k, 'class': 'dot glow' }));
+    });
+    return svg;
+  }
+
+  function ringSvg(rate) {
+    var svg = sv('svg', { viewBox: '-60 -60 120 120', preserveAspectRatio: 'xMaxYMid meet', 'aria-hidden': 'true' });
+    var r = 44, C = 2 * Math.PI * r, a = Math.max(0, Math.min(1, n(rate)));
+    svg.appendChild(sv('circle', { r: r, 'class': 'orb' }));
+    svg.appendChild(sv('circle', { r: r - 9, 'class': 'orb', opacity: .6 }));
+    svg.appendChild(sv('circle', { r: r, fill: 'none', stroke: 'var(--star)', 'stroke-width': 1.2, 'stroke-linecap': 'round', 'stroke-dasharray': (a * C).toFixed(2) + ' ' + C.toFixed(2), transform: 'rotate(-90)' }));
+    var ang = -Math.PI / 2 + a * 2 * Math.PI;
+    var x = r * Math.cos(ang), y = r * Math.sin(ang);
+    svg.appendChild(sv('circle', { cx: x, cy: y, r: 5, 'class': 'dot glow', opacity: .15 }));
+    svg.appendChild(sv('circle', { cx: x, cy: y, r: 2.2, 'class': 'dot glow' }));
+    svg.appendChild(sv('text', { x: 0, y: 6, 'text-anchor': 'middle', 'class': 'svg-serif', 'font-size': 24 }, Math.round(a * 100) + '%'));
+    svg.appendChild(sv('text', { x: 0, y: 18, 'text-anchor': 'middle', 'class': 'svg-mono', 'font-size': 4.2 }, 'mergeados'));
+    return svg;
+  }
+
+  function lensSvg(count, seed) {
+    var svg = sv('svg', { viewBox: '-60 -60 120 120', preserveAspectRatio: 'xMidYMid meet', 'aria-hidden': 'true' });
+    var R = rng(seed);
+    [50, 36, 22].forEach(function (r, i) { svg.appendChild(sv('circle', { r: r, 'class': 'orb', opacity: 1 - i * .25 })); });
+    svg.appendChild(sv('line', { x1: -58, y1: 0, x2: -8, y2: 0, 'class': 'ln' }));
+    svg.appendChild(sv('line', { x1: 8, y1: 0, x2: 58, y2: 0, 'class': 'ln' }));
+    svg.appendChild(sv('line', { x1: 0, y1: -58, x2: 0, y2: -8, 'class': 'ln' }));
+    svg.appendChild(sv('line', { x1: 0, y1: 8, x2: 0, y2: 58, 'class': 'ln' }));
+    var shown = Math.min(n(count), 160);
+    for (var i = 0; i < shown; i++) {
+      var ang = R() * Math.PI * 2, rr = 48 * Math.sqrt(R());
+      star(svg, rr * Math.cos(ang), rr * Math.sin(ang), .5 + R() * 1.1, .3 + R() * .65);
+    }
+    glint(svg, 0, 0, 1.4);
+    return svg;
+  }
+
+  function orbitsSvg(bodies, seed, maxBodies) {
+    /* bodies: [{size 0..1, bright}] distribuídos em órbitas concêntricas */
+    var svg = sv('svg', { viewBox: '-60 -60 120 120', preserveAspectRatio: 'xMidYMid meet', 'aria-hidden': 'true' });
+    var R = rng(seed);
+    var radii = [16, 27, 38, 49];
+    radii.forEach(function (r) { svg.appendChild(sv('circle', { r: r, 'class': 'orb' })); });
+    svg.appendChild(sv('circle', { r: 6, 'class': 'dot glow', opacity: .14 }));
+    svg.appendChild(sv('circle', { r: 2.4, 'class': 'dot glow' }));
+    var list = bodies.slice(0, maxBodies || 60);
+    var capacity = radii.map(function (r) { return r; });
+    var total = capacity.reduce(function (a, b) { return a + b; }, 0);
+    var idx = 0;
+    radii.forEach(function (r, ri) {
+      var k = ri === radii.length - 1 ? list.length - idx : Math.round(list.length * capacity[ri] / total);
+      var start = R() * Math.PI * 2;
+      for (var j = 0; j < k && idx < list.length; j++, idx++) {
+        var b = list[idx];
+        var ang = start + (j / Math.max(k, 1)) * Math.PI * 2 + (R() - .5) * .25;
+        var x = r * Math.cos(ang), y = r * Math.sin(ang), s = 1 + 3.4 * b.size;
+        if (b.bright) svg.appendChild(sv('circle', { cx: x, cy: y, r: s * 2.4, 'class': 'dot glow', opacity: .14 }));
+        star(svg, x, y, s, b.bright ? 1 : .55 + .45 * b.size, b.bright ? 'dot glow' : 'dot');
+      }
+    });
+    return svg;
+  }
+
+  function dialSvg(clock) {
+    var svg = sv('svg', { viewBox: '-60 -60 120 120', preserveAspectRatio: 'xMidYMid meet', 'aria-hidden': 'true' });
+    var hours = (clock.by_hour || []).map(n), max = Math.max.apply(null, hours.concat([1]));
+    svg.appendChild(sv('circle', { r: 30, 'class': 'orb' }));
+    svg.appendChild(sv('circle', { r: 52, 'class': 'orb', opacity: .5 }));
+    for (var i = 0; i < 24; i++) {
+      var ang = -Math.PI / 2 + i / 24 * Math.PI * 2, v = (hours[i] || 0) / max;
+      var r1 = 32, r2 = 33 + 17 * v, peak = i === clock.peak_hour;
+      svg.appendChild(sv('line', {
+        x1: r1 * Math.cos(ang), y1: r1 * Math.sin(ang), x2: r2 * Math.cos(ang), y2: r2 * Math.sin(ang),
+        stroke: peak ? 'var(--glow)' : 'var(--star)', 'stroke-width': peak ? 2.4 : 1.6, 'stroke-linecap': 'round', opacity: peak ? 1 : .25 + .6 * v
+      }));
+      if (i % 6 === 0) svg.appendChild(sv('text', { x: 57 * Math.cos(ang), y: 57 * Math.sin(ang) + 1.6, 'text-anchor': 'middle', 'class': 'svg-mono', 'font-size': 4.4 }, String(i).padStart(2, '0')));
+    }
+    var pa = -Math.PI / 2 + n(clock.peak_hour) / 24 * Math.PI * 2;
+    svg.appendChild(sv('line', { x1: 0, y1: 0, x2: 26 * Math.cos(pa), y2: 26 * Math.sin(pa), 'class': 'ln glow' }));
+    svg.appendChild(sv('circle', { r: 1.6, 'class': 'dot' }));
+    return svg;
+  }
+
+  function novaSvg(seed) {
+    var svg = sv('svg', { viewBox: '-60 -60 120 120', preserveAspectRatio: 'xMidYMid meet', 'aria-hidden': 'true' });
+    var R = rng(seed);
+    [8, 15, 24, 35, 48].forEach(function (r, i) { svg.appendChild(sv('circle', { r: r, 'class': 'orb', opacity: 1 - i * .16 })); });
+    for (var i = 0; i < 70; i++) {
+      var ang = R() * Math.PI * 2, rr = 10 + 48 * Math.pow(R(), .7);
+      star(svg, rr * Math.cos(ang), rr * Math.sin(ang), .4 + R() * .9, .2 + .7 * (1 - rr / 60));
+    }
+    svg.appendChild(sv('circle', { r: 14, 'class': 'dot glow', opacity: .07 }));
+    svg.appendChild(sv('circle', { r: 7, 'class': 'dot glow', opacity: .16 }));
+    glint(svg, 0, 0, 2.2);
+    return svg;
+  }
+
+  function constellationSvg(seed) {
+    var svg = sv('svg', { viewBox: '-60 -60 120 120', preserveAspectRatio: 'xMidYMid meet', 'aria-hidden': 'true' });
+    var R = rng(seed), pts = [], count = 7;
+    var base = R() * Math.PI * 2;
+    for (var i = 0; i < count; i++) {
+      var ang = base + i / count * Math.PI * 2 + (R() - .5) * .5, rr = 22 + R() * 30;
+      pts.push([rr * Math.cos(ang), rr * Math.sin(ang) * .8]);
+    }
+    var order = [0, 1, 2, 3, 4, 5, 6];
+    svg.appendChild(sv('polyline', { points: order.map(function (i) { return pts[i].join(','); }).join(' '), 'class': 'ln bright' }));
+    svg.appendChild(sv('line', { x1: pts[2][0], y1: pts[2][1], x2: pts[5][0], y2: pts[5][1], 'class': 'ln' }));
+    for (var j = 0; j < 40; j++) star(svg, (R() - .5) * 120, (R() - .5) * 110, .3 + R() * .6, .15 + R() * .35);
+    pts.forEach(function (p, i) {
+      if (i === 0) { glint(svg, p[0], p[1], 1.3); return; }
+      svg.appendChild(sv('circle', { cx: p[0], cy: p[1], r: 4, 'class': 'dot', opacity: .08 }));
+      star(svg, p[0], p[1], 1.3 + R() * 1.1, .9);
+    });
+    return svg;
+  }
+
+  function horizonSvg() {
+    var svg = sv('svg', { viewBox: '-60 -60 120 120', preserveAspectRatio: 'xMidYMax meet', 'aria-hidden': 'true' });
+    svg.appendChild(sv('circle', { cx: 0, cy: 175, r: 150, fill: 'var(--abyss)', stroke: 'rgba(243,217,160,.55)', 'stroke-width': .6 }));
+    svg.appendChild(sv('circle', { cx: 0, cy: 175, r: 153, fill: 'none', stroke: 'rgba(243,217,160,.10)', 'stroke-width': 3 }));
+    glint(svg, 18, 22, 2.2);
+    return svg;
+  }
+
+  /* fundo: estrelas + órbitas finas, com semente = login + cartão */
+  function paintSky(card, def, W, H) {
+    var svg = card.querySelector('.sky');
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+    svg.setAttribute('preserveAspectRatio', 'none');
+    var R = rng(login + '|' + def.id + '|ceu');
+    var orbs = sv('g');
+    var corner = def.corner || [[1.05, -.05], [-.1, .35], [1.1, .7], [-.15, 1.05]][hash(def.id) % 4];
+    var cx = corner[0] * W, cy = corner[1] * H;
+    [0.62, 0.86].forEach(function (f, i) {
+      orbs.appendChild(sv('circle', { cx: cx, cy: cy, r: (f + R() * .1) * W, 'class': 'orb drawn', pathLength: 1, opacity: 1 - i * .35 }));
+    });
+    var stars = sv('g', { 'class': 'stars' });
+    var count = Math.round(W * H / 8500);
+    for (var i = 0; i < count; i++) {
+      var x = R() * W, y = R() * H, m = R();
+      var r = m > .985 ? 2.6 : m > .9 ? 1.7 : .7 + R() * .7;
+      var o = m > .9 ? .85 : .18 + R() * .45;
+      if (m > .985) stars.appendChild(sv('circle', { cx: x.toFixed(1), cy: y.toFixed(1), r: 9, 'class': 'halo' }));
+      var c = sv('circle', { cx: x.toFixed(1), cy: y.toFixed(1), r: r.toFixed(2), 'class': 'st', opacity: o.toFixed(2) });
+      if (!reduced && m > .8 && m <= .9) { c.setAttribute('class', 'st tw'); c.style.setProperty('--o', o.toFixed(2)); c.style.setProperty('--dl', (-R() * 5).toFixed(2) + 's'); }
+      stars.appendChild(c);
+    }
+    svg.appendChild(stars);
+    svg.appendChild(orbs);
+  }
+
+  /* ========================================================================
+     4. Cartões (ids, ordem e regras de exibição)
+     ======================================================================== */
+  function frame(card, headLeft, footRight) {
+    var f = h('div', 'frame');
+    add(f, add(h('header', 'head'), lbl(headLeft), lbl(orgName)));
+    var body = h('div', 'body');
+    f.appendChild(body);
+    var foot = add(h('footer', 'foot'), lbl('@' + login), footRight ? lbl(footRight) : null);
+    f.appendChild(foot);
+    card.appendChild(f);
+    return body;
+  }
+
+  function gameOptions() {
+    var real = n(t.commits), vals = [real];
+    [0.4, 0.7, 1.5].forEach(function (m) {
+      var v = Math.max(1, Math.round(real * m));
+      while (vals.indexOf(v) !== -1) v++;
+      vals.push(v);
+    });
+    var R = rng(login + '|jogo');
+    for (var i = vals.length - 1; i > 0; i--) { var j = Math.floor(R() * (i + 1)); var tmp = vals[i]; vals[i] = vals[j]; vals[j] = tmp; }
+    return vals;
+  }
+
+  var CARDS = [
+    { id: 'abertura', label: 'observação nº ' + D.year, show: true, gx: '30%',
+      build: function (b) {
+        var sys = h('div', 'system');
+        add(sys, h('div', 'ring'), h('div', 'ring r2'));
+        var center = h('div', 'center');
+        if (org) center.appendChild(avatar('org', 22));
+        else { var sun = h('div', 'sun'); sun.style.width = '22cqw'; sun.style.height = '22cqw'; center.appendChild(sun); }
+        var moon = h('div', 'moon'); moon.appendChild(avatar('person', 10));
+        add(sys, center, moon);
+        b.appendChild(sys);
+        b.appendChild(rv(big('O ano em órbita', 19, 16, false), 0));
+        var meta = rv(h('div', 'meta'), 1);
+        var who = serif((D.person && D.person.name) || '@' + login, 'sub one');
+        who.dataset.fit = '1'; who.dataset.fs = 6.4; who.dataset.fsl = 5.5;
+        add(meta, who);
+        b.appendChild(meta);
+      } },
+
+    { id: 'primeira-luz', label: 'primeira luz', show: !!D.first_commit, foot: String(D.year),
+      build: function (b) {
+        b.appendChild(vis(horizonSvg()));
+        b.appendChild(rv(big(longDate(D.first_commit), 17, 14), 0));
+        b.appendChild(rv(serif('Seu primeiro commit de ' + D.year + ' ' + orgIn + '.', 'sub'), 1));
+      } },
+
+    { id: 'mapa', label: 'mapa celeste · ' + D.year, show: true, partial: true,
+      build: function (b) {
+        b.appendChild(vis(calendarSvg(false)));
+        if (!n(cal.active_days)) {
+          b.appendChild(rv(big('céu sem estrelas', 14, 12, false), 0));
+          b.appendChild(rv(serif('Nenhuma contribuição registrada nesta org em ' + D.year + '.', 'sub'), 1));
+          return;
+        }
+        b.appendChild(rv(big(fmt(cal.active_days), 30, 22), 0));
+        b.appendChild(rv(serif(plural(cal.active_days, 'noite de céu aberto', 'noites de céu aberto'), 'sub'), 1));
+        b.appendChild(rv(lbl('maior sequência · ' + fmt(cal.longest_streak) + ' ' + plural(cal.longest_streak, 'noite', 'noites seguidas'), 'note-line'), 2));
+      } },
+
+    { id: 'jogo', label: 'antes de continuar', show: n(t.commits) > 0, linkedin: false,
+      build: function (b) {
+        b.appendChild(rv(big('Quantos commits você acha que fez?', 13, 11, false), 0));
+        var game = rv(h('div', 'game'), 1);
+        var verdict = rv(serif('', 'verdict'), 2);
+        gameOptions().forEach(function (v) {
+          var btn = h('button', null, fmt(v)); btn.type = 'button';
+          if (v === n(t.commits)) btn.classList.add('right');
+          btn.addEventListener('click', function (ev) {
+            ev.stopPropagation();
+            if (game.classList.contains('done')) return;
+            btn.classList.add('picked');
+            game.classList.add('done');
+            verdict.textContent = (v === n(t.commits) ? 'Na mosca. ' : 'Quase. ') + 'Foram ' + fmt(t.commits) + '.';
+            setTimeout(function () { if (state.cards[state.index] && state.cards[state.index].id === 'jogo') go(1); }, 1700);
+          });
+          game.appendChild(btn);
+        });
+        add(b, game, verdict);
+      } },
+
+    { id: 'commits', label: 'commits registrados', show: n(t.commits) > 0, partial: true,
+      build: function (b) {
+        b.appendChild(rv(big(fmt(t.commits), 34, 28), 0));
+        b.appendChild(rv(serif('estrelas novas no céu ' + orgOf + '.', 'sub'), 1));
+        var avg = n(cal.active_days) ? n(t.commits) / n(cal.active_days) : 0;
+        if (avg) b.appendChild(rv(lbl('média de ' + dec(avg) + ' por dia ativo', 'note-line'), 2));
+      } },
+
+    { id: 'prs', label: 'pull requests', show: n(t.prs_opened) > 0, partial: true,
+      build: function (b) {
+        b.appendChild(vis(ringSvg(t.merge_rate)));
+        b.appendChild(rv(big(fmt(t.prs_opened), 30, 22), 0));
+        b.appendChild(rv(serif(plural(t.prs_opened, 'pull request aberto', 'pull requests abertos'), 'sub'), 1));
+        var rows = rv(h('div', 'rows'), 2);
+        add(rows,
+          add(h('div', 'row'), lbl('mergeados'), serif(fmt(t.prs_merged))),
+          add(h('div', 'row'), lbl('linhas'), serif('+' + fmt(t.lines_added) + '  −' + fmt(t.lines_deleted))));
+        b.appendChild(rows);
+      } },
+
+    { id: 'reviews', label: 'revisões', show: n(t.prs_reviewed) > 0, partial: true,
+      build: function (b) {
+        b.appendChild(vis(lensSvg(t.prs_reviewed, login + '|lente')));
+        b.appendChild(rv(big(fmt(t.prs_reviewed), 30, 22), 0));
+        b.appendChild(rv(serif(plural(t.prs_reviewed, 'pull request passou pela sua lente', 'pull requests passaram pela sua lente'), 'sub'), 1));
+        var rows = rv(h('div', 'rows'), 2);
+        rows.appendChild(add(h('div', 'row'), lbl('reviews enviadas'), serif(fmt(t.reviews))));
+        b.appendChild(rows);
+      } },
+
+    { id: 'repos', label: 'território', show: n(t.repos) > 0, partial: true,
+      build: function (b) {
+        var R = rng(login + '|repos'), bodies = [];
+        for (var i = 0; i < Math.min(n(t.repos), 60); i++) bodies.push({ size: Math.pow(R(), 2), bright: i === 0 });
+        b.appendChild(vis(orbitsSvg(bodies, login + '|repos-orb')));
+        b.appendChild(rv(serif('Você deixou marcas em', 'sub'), 0));
+        b.appendChild(rv(big(fmt(t.repos), 30, 22), 1));
+        b.appendChild(rv(serif(plural(t.repos, 'repositório.', 'repositórios.'), 'sub'), 2));
+      } },
+
+    { id: 'linguagens', label: 'linguagens dos repos onde você mais commitou', show: (D.languages || []).length > 0, partial: true,
+      build: function (b) {
+        var langs = (D.languages || []).slice(0, 5);
+        var maxPct = Math.max.apply(null, langs.map(function (l) { return n(l.pct); }).concat([1]));
+        b.appendChild(vis(orbitsSvg(langs.map(function (l, i) { return { size: Math.sqrt(n(l.pct) / maxPct), bright: i === 0 }; }), login + '|langs')));
+        var list = rv(h('div', 'langs'), 0);
+        langs.forEach(function (l) {
+          var row = h('div', 'lang');
+          add(row, add(h('div', 'top'), serif(l.name), lbl(dec(l.pct) + '%')));
+          var bar = h('div', 'bar'), fill = h('b'); fill.style.width = Math.max(0, Math.min(100, n(l.pct))) + '%';
+          bar.appendChild(fill); row.appendChild(bar);
+          list.appendChild(row);
+        });
+        b.appendChild(list);
+      } },
+
+    { id: 'relogio', label: 'horário de observação', show: !!D.clock, foot: String(D.year),
+      build: function (b) {
+        b.appendChild(vis(dialSvg(D.clock)));
+        b.appendChild(rv(serif('Seu céu brilhou mais', 'sub'), 0));
+        b.appendChild(rv(big(SHIFT[D.clock.shift] || D.clock.shift, 22, 18), 1));
+        b.appendChild(rv(lbl('pico às ' + n(D.clock.peak_hour) + 'h', 'note-line'), 2));
+      } },
+
+    { id: 'maior-dia', label: 'maior dia', show: !!cal.biggest_day, foot: String(D.year),
+      build: function (b) {
+        b.appendChild(vis(novaSvg(login + '|nova')));
+        b.appendChild(rv(big(longDate(cal.biggest_day.date), 17, 14), 0));
+        b.appendChild(rv(serif(fmt(cal.biggest_day.count) + ' ' + plural(cal.biggest_day.count, 'contribuição', 'contribuições') + ' num único dia.', 'sub'), 1));
+      } },
+
+    { id: 'persona', label: 'a constelação do seu ano', show: true, foot: String(D.year),
+      build: function (b) {
+        b.appendChild(vis(constellationSvg(login + '|' + (D.persona && D.persona.id))));
+        b.appendChild(rv(big((D.persona && D.persona.name) || '', 17, 14, false), 0));
+        b.appendChild(rv(serif((D.persona && D.persona.line) || '', 'sub'), 1));
+      } },
+
+    { id: 'nota', label: 'diário de bordo', show: !!T.nota, foot: String(D.year),
+      build: function (b) {
+        b.classList.add('top');
+        b.appendChild(rv(big('Uma nota do observatório', 12, 10, false), 0));
+        var box = rv(h('div', 'note-box'), 1);
+        var text = h('div', 'note-text', T.nota);
+        text.dataset.fitBox = '1'; text.dataset.fs = 6.2; text.dataset.fsl = 5.4;
+        box.appendChild(text);
+        b.appendChild(box);
+      } },
+
+    { id: 'poster', label: 'observação nº ' + D.year, show: true, partial: true, poster: true,
+      build: function (b, card) {
+        card.classList.add('poster');
+        b.classList.add('top');
+        var who = rv(h('div', 'who'), 0);
+        var names = h('div', 'names');
+        var pname = serif((D.person && D.person.name) || '@' + login, 'pname one');
+        pname.dataset.fit = '1'; pname.dataset.fs = 7.4; pname.dataset.fsl = 6.4;
+        add(names, pname, lbl('@' + login));
+        add(who, avatar('person', 15), names);
+        b.appendChild(who);
+        var ttl = big('O ano em órbita', 12, 9.5); ttl.classList.add('title');
+        b.appendChild(rv(ttl, 1));
+        var mini = rv(h('div', 'mini'), 2); mini.appendChild(calendarSvg(true));
+        b.appendChild(mini);
+        var stats = rv(h('div', 'stats'), 3);
+        [[t.commits, 'commits'], [t.prs_opened, 'prs abertos'], [t.prs_reviewed, 'prs revisados'],
+          [cal.active_days, 'dias ativos'], [t.repos, plural(t.repos, 'repositório', 'repositórios')], [cal.longest_streak, 'maior sequência']]
+          .forEach(function (s) { add(stats, add(h('div', 'stat'), big(fmt(s[0]), 9.5, 8.6), lbl(s[1]))); });
+        b.appendChild(stats);
+        var pl = rv(h('div', 'persona-line'), 4);
+        add(pl, lbl('constelação'), serif((D.persona && D.persona.name) || ''));
+        b.appendChild(pl);
+        b.appendChild(h('div', 'poster-actions'));
+      } }
+  ];
+
+  /* rodapé do pôster: crédito + aviso */
+  function posterFoot(card) {
+    var foot = card.querySelector('.foot');
+    while (foot.firstChild) foot.removeChild(foot.firstChild);
+    var credit = h('div', 'credit');
+    var line = h('div', 'lbl strong');
+    line.appendChild(document.createTextNode('feito por '));
+    var a = h('a', null, '@JulioAugustoS');
+    a.href = 'https://github.com/JulioAugustoS'; a.target = '_blank'; a.rel = 'noopener noreferrer';
+    a.addEventListener('click', function (ev) { ev.stopPropagation(); });
+    line.appendChild(a);
+    add(credit, line, lbl('Projeto não oficial, sem vínculo com o GitHub, Inc.'));
+    add(foot, credit, lbl(partialLabel));
+  }
+
+  /* ========================================================================
+     5. Montagem, ajuste de texto, navegação
+     ======================================================================== */
+  var stage = document.querySelector('.stage');
+  var chrome = stage.querySelector('.chrome');
+  var counter = document.querySelector('.counter');
+  var built = [];
+
+  CARDS.forEach(function (def) {
+    if (!def.show) return;
+    var card = h('section', 'card');
+    card.dataset.card = def.id;
+    card.setAttribute('aria-label', def.label);
+    if (def.gx) card.style.setProperty('--gx', def.gx);
+    card.appendChild(sv('svg', { 'class': 'sky', 'aria-hidden': 'true' }));
+    var body = frame(card, def.label, def.partial ? partialLabel : def.foot || null);
+    def.build(body, card);
+    if (def.poster) posterFoot(card);
+    stage.appendChild(card);
+    built.push({ id: def.id, el: card, def: def });
+  });
+
+  var state = { format: 'stories', index: 0, cards: [] };
+
+  /* encolhe o texto até caber: .one (uma linha) pela largura, caixas (nota) pela altura,
+     títulos de várias linhas por largura de palavra + número máximo de linhas */
+  function fitOne(el, lk) {
+    var base = parseFloat(lk ? el.dataset.fsl : el.dataset.fs) || 10;
+    var s = base, min = base * 0.22, guard = 0;
+    var isBox = !!el.dataset.fitBox, isOne = el.classList.contains('one');
+    var box = isBox ? el.parentNode : el;
+    var maxLines = parseFloat(el.dataset.lines) || 3;
+    if (!isBox) el.style.overflowWrap = 'normal';
+    function over() {
+      if (isBox) return box.scrollHeight > box.clientHeight + 1;
+      if (box.scrollWidth > box.clientWidth + 1) return true;
+      if (isOne) return false;
+      var px = parseFloat(getComputedStyle(el).fontSize);
+      return el.getBoundingClientRect().height > px * 0.9 * maxLines + 2;
+    }
+    el.style.fontSize = s + 'cqw';
+    while (guard++ < 60 && s > min && over()) { s *= 0.95; el.style.fontSize = s.toFixed(3) + 'cqw'; }
+    if (!isBox && box.scrollWidth > box.clientWidth + 1) el.style.overflowWrap = 'anywhere';
+  }
+  function fitAll() {
+    var lk = state.format === 'linkedin';
+    stage.querySelectorAll('[data-fit], [data-fit-box]').forEach(function (el) { fitOne(el, lk); });
+  }
+
+  function layoutStage() {
+    var f = FORMATS[state.format];
+    var vp = document.querySelector('.viewport');
+    var cs = getComputedStyle(vp);
+    var aw = vp.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    var ah = vp.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    var scale = Math.min(aw / f.w, ah / f.h);
+    stage.style.width = Math.max(1, Math.floor(f.w * scale)) + 'px';
+    stage.style.height = Math.max(1, Math.floor(f.h * scale)) + 'px';
+  }
+
+  function show(index, animate) {
+    state.index = Math.max(0, Math.min(state.cards.length - 1, index));
+    var active = state.cards[state.index];
+    built.forEach(function (c) { c.el.classList.remove('is-active', 'enter'); });
+    if (!active) return;
+    active.el.classList.add('is-active');
+    if (animate && !reduced) { void active.el.offsetWidth; active.el.classList.add('enter'); }
+    while (chrome.firstChild) chrome.removeChild(chrome.firstChild);
+    state.cards.forEach(function (c, i) { chrome.appendChild(h('i', i <= state.index ? 'on' : '')); });
+    counter.textContent = (state.index + 1) + ' / ' + state.cards.length;
+  }
+
+  function go(delta) { if (state.cards[state.index + delta]) { stage.classList.remove('static'); show(state.index + delta, true); } }
+
+  function setFormat(fmtName) {
+    if (!FORMATS[fmtName]) throw new Error('formato inválido: ' + fmtName);
+    var currentId = state.cards[state.index] && state.cards[state.index].id;
+    state.format = fmtName;
+    stage.dataset.format = fmtName;
+    document.querySelectorAll('.seg button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.format === fmtName)); });
+    var f = FORMATS[fmtName];
+    built.forEach(function (c) { paintSky(c.el, c.def, f.w, f.h); });
+    state.cards = built.filter(function (c) { return !(fmtName === 'linkedin' && c.def.linkedin === false); });
+    window.__cards = state.cards.map(function (c) { return { id: c.id, el: c.el }; });
+    layoutStage();
+    fitAll();
+    /* mantém o cartão atual; se ele sumiu (jogo no linkedin), vai para o seguinte */
+    var order = built.map(function (c) { return c.id; });
+    var here = order.indexOf(currentId), idx = 0;
+    for (var i = 0; i < state.cards.length; i++) {
+      if (order.indexOf(state.cards[i].id) >= here) { idx = i; break; }
+    }
+    show(idx, false);
+  }
+
+  function nextFrame() { return new Promise(function (r) { requestAnimationFrame(function () { requestAnimationFrame(r); }); }); }
+
+  window.__setFormat = setFormat;
+  window.__render = function (id) {
+    var idx = -1;
+    state.cards.forEach(function (c, i) { if (c.id === id) idx = i; });
+    if (idx < 0) return Promise.reject(new Error('cartão indisponível neste formato: ' + id));
+    stage.classList.add('static');
+    show(idx, false);
+    var ready = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();
+    return ready.then(function () { fitAll(); return nextFrame(); });
+  };
+
+  stage.addEventListener('click', function (ev) {
+    if (ev.target.closest('button, a')) return;
+    var r = stage.getBoundingClientRect();
+    go(ev.clientX - r.left < r.width * 0.35 ? -1 : 1);
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'ArrowRight' || ev.key === 'PageDown') { ev.preventDefault(); go(1); }
+    else if (ev.key === 'ArrowLeft' || ev.key === 'PageUp') { ev.preventDefault(); go(-1); }
+  });
+  document.querySelectorAll('.seg button').forEach(function (b) {
+    b.addEventListener('click', function () { stage.classList.remove('static'); setFormat(b.dataset.format); });
+  });
+  window.addEventListener('resize', function () { layoutStage(); fitAll(); });
+
+  /* hash opcional: #linkedin, #stories/mapa, #linkedin/poster/bare (prévia sem barra) */
+  var hp = location.hash.replace(/^#/, '').split('/');
+  if (hp.indexOf('bare') !== -1) document.body.classList.add('bare');
+  setFormat(hp[0] === 'linkedin' ? 'linkedin' : 'stories');
+  var startAt = 0;
+  state.cards.forEach(function (c, i) { if (c.id === hp[1]) startAt = i; });
+  show(startAt, !hp[1]);
+  if (hp[1]) stage.classList.add('static');
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(fitAll);
+})();
+</script>
+</body>
+</html>

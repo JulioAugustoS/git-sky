@@ -1,15 +1,23 @@
-"""CLI do git-sky. Uso: gitsky.py coletar [--org LOGIN] [--ano N] [--tz IANA] [--saida DIR] [--sem-org]"""
+"""CLI do git-sky.
+
+Uso:
+  gitsky.py coletar [--org LOGIN] [--ano N] [--tz IANA] [--saida DIR] [--sem-org]
+  gitsky.py montar [--saida DIR] [--abrir]
+"""
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import pathlib
 import sys
 import urllib.request
+import webbrowser
 from datetime import datetime
 from typing import Callable, List, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import build
 import collect
 from ghcli import (Gh, GhError, GhNotAuthenticated, GhNotInstalled, MissingScope, SsoRequired)
 
@@ -129,9 +137,28 @@ def _coletar(args: argparse.Namespace, gh: Gh, now: Optional[datetime],
     return 0
 
 
+def _montar(args: argparse.Namespace, opener: Callable[[str], object]) -> int:
+    saida = os.path.abspath(os.path.expanduser(args.saida))
+    if not os.path.isfile(os.path.join(saida, "dados.json")):
+        print("não achei dados.json em %s; rode primeiro: gitsky.py coletar --org <org>" % saida,
+              file=sys.stderr)
+        return 1
+    try:
+        path = build.montar(saida)
+    except (ValueError, KeyError, TypeError) as err:  # JSONDecodeError é ValueError
+        print("dados.json inválido em %s (%s); rode de novo: gitsky.py coletar --org <org>"
+              % (saida, type(err).__name__), file=sys.stderr)
+        return 1
+    print("cartões gerados em %s" % path)
+    if args.abrir:
+        opener(pathlib.Path(path).as_uri())
+    return 0
+
+
 def main(argv: Optional[List[str]] = None, gh: Optional[Gh] = None,
          now: Optional[datetime] = None,
-         fetch: Optional[Callable[[str], bytes]] = None) -> int:
+         fetch: Optional[Callable[[str], bytes]] = None,
+         opener: Optional[Callable[[str], object]] = None) -> int:
     parser = argparse.ArgumentParser(prog="gitsky")
     sub = parser.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("coletar", help="coleta contribuições de uma org e grava dados.json")
@@ -140,7 +167,12 @@ def main(argv: Optional[List[str]] = None, gh: Optional[Gh] = None,
     c.add_argument("--tz", help="fuso IANA (padrão: o do sistema)")
     c.add_argument("--saida", default="~/git-sky", help="pasta de saída (padrão: ~/git-sky)")
     c.add_argument("--sem-org", action="store_true", help="não inclui nome/avatar da org")
+    m = sub.add_parser("montar", help="gera o HTML dos cartões a partir de dados.json")
+    m.add_argument("--saida", default="~/git-sky", help="pasta com dados.json (padrão: ~/git-sky)")
+    m.add_argument("--abrir", action="store_true", help="abre o HTML no navegador")
     args = parser.parse_args(argv)
+    if args.cmd == "montar":
+        return _montar(args, opener or webbrowser.open)
     return _coletar(args, gh or Gh(), now, fetch or default_fetch)
 
 
