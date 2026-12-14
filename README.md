@@ -34,7 +34,7 @@ O fluxo:
 3. Escreve a nota e as legendas (stories e LinkedIn) só com os números do `dados.json`.
 4. Monta `git-sky-<org>-<ano>.html` (com `--sem-org`: `git-sky-voce-<ano>.html`) e abre no navegador.
 
-Navegue com as setas do teclado ou clicando nas laterais. O seletor "stories / linkedin" troca a proporção. Salve cada cartão pelo ícone no topo, ou use os botões do pôster final ("Salvar pra story", que exporta abertura, commits, persona e pôster; "Baixar carrossel (PDF)"; "Salvar pôster 4:5"; "Copiar legenda"). Cartões sem dado somem, exceto abertura, mapa e pôster.
+Navegue com as setas do teclado ou clicando nas laterais. O seletor "stories / linkedin" troca a proporção. Salve cada cartão pelo ícone no topo, ou use os botões do pôster final ("Salvar pra story", que exporta abertura, commits, persona e pôster; "Baixar todos (ZIP)", com todos os cartões de stories numerados em ordem (01-abertura.png, 02-…; no celular abre o compartilhar com os PNGs); "Baixar carrossel (PDF)"; "Salvar pôster 4:5"; "Copiar legenda"). Cartões sem dado somem, exceto abertura, mapa e pôster.
 
 Você também pode rodar o script direto:
 

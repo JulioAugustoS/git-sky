@@ -61,7 +61,7 @@ class ExportContractTests(unittest.TestCase):
         self.assertTrue(SAFARI in self.template, SAFARI)
 
     def test_export_ui_labels(self):
-        for label in ("Salvar pra story", "Baixar carrossel (PDF)", "Salvar pôster 4:5",
+        for label in ("Salvar pra story", "Baixar todos (ZIP)", "Baixar carrossel (PDF)", "Salvar pôster 4:5",
                       "Copiar legenda", "salvar este cartão"):
             self.assertTrue(label in self.template, label)
 
@@ -130,6 +130,53 @@ process.stdout.write(Buffer.from(buildPdf(jpegs, %d, %d)).toString('base64'));
         for pages in (0, 16):
             with self.assertRaises(subprocess.CalledProcessError):
                 self.run_build_pdf(pages)
+
+
+@unittest.skipUnless(shutil.which("node"), "node ausente: buildZip validado só no navegador")
+class BuildZipTests(unittest.TestCase):
+    """Executa a função pura buildZip do template (via node) e valida o ZIP com zipfile."""
+
+    def run_build_zip(self, entries: list) -> bytes:
+        import base64
+        import json
+        template = build.load_template()
+        m = re.search(r"/\* buildZip:start \*/(.*?)/\* buildZip:end \*/", template, re.S)
+        self.assertTrue(m, "marcadores buildZip:start/end ausentes")
+        payload = json.dumps([[n, base64.b64encode(b).decode()] for n, b in entries])
+        script = m.group(1) + """
+var entries = %s.map(function (e) { return { name: e[0], bytes: new Uint8Array(Buffer.from(e[1], 'base64')) }; });
+process.stdout.write(Buffer.from(buildZip(entries)).toString('base64'));
+""" % payload
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "zip.js")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(script)
+            out = subprocess.run(["node", path], capture_output=True, check=True, timeout=30)
+        return base64.b64decode(out.stdout)
+
+    def test_valid_zip_keeps_order_names_and_bytes(self):
+        import io
+        import zipfile
+        files = [("01-abertura.png", b"\x89PNG\r\n\x1a\nAAA"), ("02-primeira-luz.png", bytes(range(256)) * 40),
+                 ("14-poster.png", b"")]
+        data = self.run_build_zip(files)
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            self.assertIsNone(z.testzip())
+            self.assertEqual(z.namelist(), [n for n, _ in files])
+            for n, b in files:
+                self.assertEqual(z.read(n), b)
+                self.assertEqual(z.getinfo(n).compress_type, zipfile.ZIP_STORED)
+
+    def test_utf8_names(self):
+        import io
+        import zipfile
+        data = self.run_build_zip([("03-relógio.png", b"x")])
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            self.assertEqual(z.namelist(), ["03-relógio.png"])
+
+    def test_rejects_empty(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.run_build_zip([])
 
 
 if __name__ == "__main__":

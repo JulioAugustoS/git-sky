@@ -20,7 +20,7 @@ import aggregate
 import persona
 from ghcli import Gh, GhError, RateLimited, SsoRequired
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 
 SEARCH_CAP = 1000       # a busca devolve no máximo 1.000 resultados por consulta
 PAGE = 100

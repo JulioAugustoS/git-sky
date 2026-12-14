@@ -1001,6 +1001,53 @@ body[data-format="linkedin"] .poster-actions [data-mode="stories"] { display: no
   }
   /* buildPdf:end */
 
+  /* ZIP sem compressão (STORE), escrito à mão: os PNGs já são comprimidos. Nomes em UTF-8 (bit 11). */
+  /* buildZip:start */
+  function buildZip(entries) {
+    if (!entries || !entries.length) throw new Error('zip vazio');
+    var table = buildZip.crcTable;
+    if (!table) {
+      table = buildZip.crcTable = [];
+      for (var n = 0; n < 256; n++) {
+        var c = n;
+        for (var k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+        table[n] = c >>> 0;
+      }
+    }
+    function crc32(b) {
+      var c = 0xFFFFFFFF;
+      for (var i = 0; i < b.length; i++) c = table[(c ^ b[i]) & 255] ^ (c >>> 8);
+      return (c ^ 0xFFFFFFFF) >>> 0;
+    }
+    function utf8(s) {
+      var out = [], u = unescape(encodeURIComponent(s));
+      for (var i = 0; i < u.length; i++) out.push(u.charCodeAt(i));
+      return out;
+    }
+    function u16(v) { return [v & 255, (v >>> 8) & 255]; }
+    function u32(v) { return [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255]; }
+    var DOS_TIME = 0, DOS_DATE = (1 << 5) | 1; /* 1980-01-01: sem relógio, saída determinística */
+    var parts = [], central = [], offset = 0;
+    entries.forEach(function (e) {
+      var name = utf8(e.name), data = e.bytes, crc = crc32(data);
+      var common = [].concat(u16(20), u16(0x0800), u16(0), u16(DOS_TIME), u16(DOS_DATE),
+        u32(crc), u32(data.length), u32(data.length), u16(name.length), u16(0));
+      var local = [].concat(u32(0x04034b50), common, name);
+      central.push([].concat(u32(0x02014b50), u16(20), common, u16(0), u16(0), u16(0), u32(0), u32(offset), name));
+      parts.push(new Uint8Array(local), data);
+      offset += local.length + data.length;
+    });
+    var cdSize = 0;
+    central.forEach(function (c) { parts.push(new Uint8Array(c)); cdSize += c.length; });
+    parts.push(new Uint8Array([].concat(u32(0x06054b50), u16(0), u16(0), u16(entries.length), u16(entries.length),
+      u32(cdSize), u32(offset), u16(0))));
+    var total = 0; parts.forEach(function (p) { total += p.length; });
+    var out = new Uint8Array(total), pos = 0;
+    parts.forEach(function (p) { out.set(p, pos); pos += p.length; });
+    return out;
+  }
+  /* buildZip:end */
+
   function loadImg(src) {
     return new Promise(function (res, rej) {
       var im = new Image();
@@ -1247,6 +1294,32 @@ body[data-format="linkedin"] .poster-actions [data-mode="stories"] { display: no
           return p.then(function () { return window.__retrato(id, 'stories'); })
             .then(function (blob) { items.push({ blob: blob, name: fileName(id, 'stories', 'png') }); });
         }, Promise.resolve()).then(function () { return deliver(items); });
+      });
+    }),
+    xbtn('Baixar todos (ZIP)', 'stories', false, function (btn) {
+      busyButton(btn, function () {
+        /* todos os cartões de stories, na ordem, numerados: 01-abertura.png, 02-…; no celular vão soltos para a folha de compartilhar */
+        var ids = built.map(function (c) { return c.id; });
+        var pad = function (i) { return (i < 9 ? '0' : '') + (i + 1); };
+        var base = 'git-sky-' + fileSlug + '-' + D.year;
+        var items = [];
+        return ids.reduce(function (p, id, i) {
+          return p.then(function () { return window.__retrato(id, 'stories'); })
+            .then(function (blob) { items.push({ blob: blob, name: pad(i) + '-' + id + '.png' }); });
+        }, Promise.resolve()).then(function () {
+          var canShare = false;
+          try {
+            var files = items.map(function (o) { return new File([o.blob], base + '-' + o.name, { type: 'image/png' }); });
+            canShare = coarse && navigator.canShare && navigator.share && navigator.canShare({ files: files });
+          } catch (e) { canShare = false; }
+          if (canShare) return deliver(items.map(function (o) { return { blob: o.blob, name: base + '-' + o.name }; }));
+          return Promise.all(items.map(function (o) {
+            return o.blob.arrayBuffer().then(function (buf) { return { name: o.name, bytes: new Uint8Array(buf) }; });
+          })).then(function (entries) {
+            download(new Blob([buildZip(entries)], { type: 'application/zip' }), base + '-stories.zip');
+            return 'download';
+          });
+        });
       });
     }),
     xbtn('Baixar carrossel (PDF)', 'linkedin', true, function (btn) {
