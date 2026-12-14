@@ -1,94 +1,121 @@
 # git-sky
 
-Plugin do Claude Code que monta a retrospectiva do seu ano no GitHub, para uma organização, como cartões de story (PNG 1080×1920) e um carrossel de LinkedIn (PDF 1080×1350), no tema "Observatório": commits viram estrelas, dias ativos viram noites de céu aberto. Tudo roda na sua máquina.
+**English** · [Português (Brasil)](README.pt-BR.md)
 
-*English summary: a Claude Code plugin that builds your yearly GitHub retrospective for one org as story cards (PNG) and a LinkedIn PDF carousel. It only reads your own data through `gh`, sends nothing anywhere, and never stores repo names. Texts are in Brazilian Portuguese.*
+[![tests](https://github.com/JulioAugustoS/git-sky/actions/workflows/tests.yml/badge.svg)](https://github.com/JulioAugustoS/git-sky/actions/workflows/tests.yml)
+[![license: MIT](https://img.shields.io/badge/license-MIT-ece4cc.svg)](LICENSE)
+![python 3.9+](https://img.shields.io/badge/python-3.9%2B-1a1c3a.svg)
+![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-07081a.svg)
 
-## Exemplo
+A Claude Code plugin that turns your year on GitHub — scoped to one organization — into Instagram story cards (PNG 1080×1920) and a LinkedIn carousel (PDF 1080×1350), in an "Observatory" theme: commits become stars, active days become clear nights. Everything runs on your machine.
 
-Dados fictícios (pessoa e org inventadas):
+> The cards, captions and the plugin's messages are in **Brazilian Portuguese (PT-BR)**.
+
+## Example
+
+Fictional data (made-up person and org):
 
 <p>
-  <img src="docs/assets/exemplo-mapa.png" width="240" alt="Cartão do mapa celeste">
-  <img src="docs/assets/exemplo-commits.png" width="240" alt="Cartão de commits">
-  <img src="docs/assets/exemplo-poster.png" width="240" alt="Pôster resumo">
+  <img src="docs/assets/exemplo-mapa.png" width="240" alt="Sky map card: a year of activity drawn as stars">
+  <img src="docs/assets/exemplo-commits.png" width="240" alt="Commits card with a large commit count">
+  <img src="docs/assets/exemplo-poster.png" width="240" alt="Summary poster with the year's main numbers">
 </p>
 
-## Instalação
+## Install
 
-No Claude Code:
+In Claude Code:
 
 ```
 /plugin marketplace add JulioAugustoS/git-sky
 /plugin install git-sky@git-sky
 ```
 
-## Uso
-
-Comando: `/git-sky:generate`. Também dispara por linguagem natural: "faz meu git-sky", "minha retrospectiva do github", "git-sky da org X".
-
-O fluxo:
-
-1. O Claude lista as orgs em que você contribuiu no ano e pergunta qual usar.
-2. Coleta os números via `gh` e grava `dados.json` em `~/git-sky/`.
-3. Escreve a nota e as legendas (stories e LinkedIn) só com os números do `dados.json`.
-4. Monta `git-sky-<org>-<ano>.html` (com `--sem-org`: `git-sky-voce-<ano>.html`) e abre no navegador.
-
-Navegue com as setas do teclado ou clicando nas laterais. O seletor "stories / linkedin" troca a proporção. Salve cada cartão pelo ícone no topo, ou use os botões do pôster final ("Salvar pra story", que exporta abertura, commits, persona e pôster; "Baixar todos (ZIP)", com todos os cartões de stories numerados em ordem (01-abertura.png, 02-…; no celular abre o compartilhar com os PNGs); "Baixar carrossel (PDF)"; "Salvar pôster 4:5"; "Copiar legenda"). Cartões sem dado somem, exceto abertura, mapa e pôster.
-
-Você também pode rodar o script direto:
+To update later:
 
 ```
-python3 skills/generate/scripts/gitsky.py coletar                # lista as orgs
+/plugin marketplace update git-sky
+/plugin update git-sky@git-sky
+```
+
+## Usage
+
+Run `/git-sky:generate`, or just ask in natural language ("faz meu git-sky", "my GitHub retrospective").
+
+What happens:
+
+1. Claude lists the orgs you contributed to this year and asks which one to use.
+2. It collects your numbers through `gh` and writes `dados.json` to `~/git-sky/`. On a large org this takes a few minutes (GitHub search rate limits).
+3. It writes a short note and two captions (stories and LinkedIn) using only the numbers in `dados.json`.
+4. It builds `git-sky-<org>-<year>.html` (or `git-sky-voce-<year>.html` with `--sem-org`) and opens it in your browser.
+
+In the page, use the arrow keys or click the sides to navigate; the "stories / linkedin" switch changes the aspect ratio. The download icon on each card saves that card as PNG. The final poster has:
+
+| Button | What it does |
+|---|---|
+| Salvar pra story | Opening, commits, persona and poster as story PNGs |
+| Baixar todos (ZIP) | Every story card, numbered in order (`01-abertura.png`, `02-…`); on mobile it opens the share sheet instead |
+| Baixar carrossel (PDF) | LinkedIn carousel (upload it as a document) |
+| Salvar pôster 4:5 | The poster for LinkedIn |
+| Copiar legenda | Copies the caption for the current mode |
+
+Cards with no data are hidden, except the opening, the sky map and the poster.
+
+You can also run the script directly from a clone of this repo:
+
+```
+python3 skills/generate/scripts/gitsky.py coletar                # list your orgs
 python3 skills/generate/scripts/gitsky.py coletar --org <login>  # --ano, --tz, --saida, --sem-org
 python3 skills/generate/scripts/gitsky.py montar --abrir         # --saida
 ```
 
-`--sem-org` esconde o nome e o avatar da org (vira "sua org").
+`--sem-org` hides the org's name and avatar (it becomes "sua org").
 
-## Requisitos
+## Requirements
 
-- [GitHub CLI](https://cli.github.com) (`gh`) instalado e logado.
-- Escopo `read:org` no token do `gh`. Se faltar, o script avisa; rode `gh auth refresh -s read:org`.
-- Tokens de app ou fine-grained passam na checagem de escopo sem que o `read:org` seja verificado. Se for o seu caso, a falha aparece só ao consultar a org; use o login normal do `gh`.
-- Orgs com SSO: autorize o token do `gh` em https://github.com/settings/connections/applications.
-- Python 3.9 ou mais novo. Só biblioteca padrão, nada de `pip install`.
-- Para exportar imagens: Chrome ou Edge (testados); Firefox deve funcionar, ainda não verificado. De preferência no computador.
-- Testado em macOS e Linux.
+- [GitHub CLI](https://cli.github.com) (`gh`) installed and logged in, with the `read:org` scope. If it's missing the script tells you; run `gh auth refresh -s read:org`.
+- App or fine-grained tokens pass the scope check without `read:org` being verified; if that's your case, errors only show up when querying the org. Prefer the regular `gh auth login`.
+- Orgs with SAML SSO: authorize the `gh` token at https://github.com/settings/connections/applications.
+- Python 3.9 or newer. Standard library only, no `pip install`.
+- Exporting images: Chrome or Edge on a computer (tested). Firefox should work but is not verified yet.
+- Tested on macOS and Linux.
 
-## Privacidade
+## Privacy
 
-- Os dados vêm só do `gh` da sua conta (apenas o seu usuário). Nenhum token novo, nenhum servidor, nada é enviado.
-- O que entra no `dados.json` e nos cartões: números agregados (commits, PRs, reviews, issues, quantidade de repos, linhas, calendário de atividade, horário de pico, percentual por linguagem), seu nome/login e, por padrão, nome e avatar da org.
-- O que nunca entra: nome de repositório, título de PR/commit/issue, nome ou login de colegas, código, branches. Nomes de repo existem só em memória durante a coleta.
-- O HTML final não faz nenhuma requisição externa: fontes e imagens vão embutidas.
-- O script só escreve na pasta de saída (padrão `~/git-sky/`).
-- Nada é publicado por você nem pelo plugin; você decide o que postar.
+- Data comes only from your own `gh` session (your user). No new token, no server, nothing is uploaded.
+- What goes into `dados.json` and the cards: aggregate numbers (commits, PRs, reviews, issues, number of repos, lines changed, activity calendar, peak hour, language share), your name/login and, by default, the org's name and avatar.
+- What never goes in: repository names, PR/commit/issue titles, colleagues' names or logins, code, branches. Repository names only exist in memory during collection.
+- The generated HTML makes no external requests: fonts and images are embedded.
+- The script only writes to the output folder (default `~/git-sky/`).
+- Nothing is posted for you. You decide what to share.
 
-## Como conferir os números
+## Checking the numbers
 
-Como nenhum nome de repo é gravado, a conferência é pela própria busca do GitHub, a mesma fonte da coleta. Em github.com/search, troque `<org>` e as datas pela sua janela:
+Since no repository names are stored, you can check the totals with GitHub search, which is the same source the plugin uses. On github.com/search, replace `<org>` and the dates with your window:
 
-- PRs: `author:@me org:<org> type:pr created:2026-01-01..2026-12-31` (acrescente `is:merged` para os mergeados)
-- PRs revisados: `reviewed-by:@me -author:@me org:<org> type:pr created:2026-01-01..2026-12-31`
+- PRs: `author:@me org:<org> type:pr created:2026-01-01..2026-12-31` (add `is:merged` for merged ones)
+- Reviewed PRs: `reviewed-by:@me -author:@me org:<org> type:pr created:2026-01-01..2026-12-31`
 - Issues: `author:@me org:<org> type:issue created:2026-01-01..2026-12-31`
-- Commits (aba Commits): `author:<seu-login> org:<org> author-date:2026-01-01..2026-12-31`
+- Commits (Commits tab): `author:<your-login> org:<org> author-date:2026-01-01..2026-12-31`
 
-Os totais devem bater com o `dados.json`, respeitando os limites abaixo. O gráfico verde do perfil filtrado pela org não serve para conferir: ele esconde contribuições em repos privados.
+The green contribution graph on your profile, filtered by org, is not a good reference: it hides contributions to private repositories as "restricted".
 
-## Limites
+## Limits
 
-- Commits vêm da busca do GitHub, que indexa só a branch padrão de cada repo; squash merge conta 1 commit.
-- O calendário soma commits, PRs abertos e issues (reviews não têm data). Ele pode não bater com o gráfico verde do seu perfil, que esconde contribuições em repos privados como "restritas".
-- A busca do GitHub limita 30 consultas de commits por minuto: a coleta espaça as chamadas e leva alguns minutos numa org grande.
-- Linguagens vêm dos repos onde você commitou, não do código que você escreveu. O top 5 pode somar menos de 100%.
-- "PRs revisados" conta PRs distintos; o total de reviews aparece como número secundário.
-- Ano em andamento: os cartões indicam "até" a data da coleta.
-- Exportar no iPhone pode falhar em qualquer navegador do iOS, porque todos usam o WebKit. Use um computador.
-- Firefox deve funcionar, ainda não verificado; Safari no desktop também não foi verificado. O alvo testado é Chrome/Edge.
+- Commits come from GitHub's commit search, which only indexes each repository's default branch; a squash merge counts as one commit.
+- The calendar adds up commits, opened PRs and issues (reviews have no reliable date here).
+- GitHub allows 30 commit searches per minute, so collection is paced and takes a few minutes on a large org.
+- Languages come from the repositories you committed to, not from the code you wrote. The top 5 may add up to less than 100%.
+- "Reviewed PRs" counts distinct PRs; the total number of reviews is shown as a secondary number.
+- For a year still in progress, the cards say "até" (until) the collection date.
+- Exporting on iPhone may fail in every iOS browser (they all use WebKit). Use a computer.
+- Desktop Firefox and Safari are not verified yet.
 
-## Créditos e licença
+## Contributing
 
-Feito por @JulioAugustoS. A técnica de exportação em imagem foi inspirada no [claude-wrapped](https://github.com/leolegends/claude-wrapped) de @leolegends / @feBittar (MIT). Fontes: Instrument Serif e JetBrains Mono, sob a SIL Open Font License (ver `skills/generate/assets/fonts/OFL.txt`). Código sob licença MIT (ver `LICENSE`).
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to run the tests, and [SECURITY.md](SECURITY.md) to report a vulnerability privately. This project follows a [Code of Conduct](CODE_OF_CONDUCT.md).
 
-Projeto não oficial, sem vínculo com o GitHub, Inc.
+## Credits and license
+
+Made by [@JulioAugustoS](https://github.com/JulioAugustoS). The image export technique was inspired by [claude-wrapped](https://github.com/leolegends/claude-wrapped) by @leolegends / @feBittar (MIT). Fonts: Instrument Serif and JetBrains Mono, under the SIL Open Font License (see `skills/generate/assets/fonts/OFL.txt`). Code under the [MIT License](LICENSE).
+
+Unofficial project, not affiliated with GitHub, Inc.

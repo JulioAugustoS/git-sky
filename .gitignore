@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Local outputs and tooling
+.superpowers/
+.playwright-mcp/
+git-sky-output/
+*.zip
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
