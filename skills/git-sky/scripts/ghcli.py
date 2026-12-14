@@ -97,6 +97,8 @@ class Gh:
     def rest_paginated(self, path: str) -> List[dict]:
         rc, out, err = self._exec(["gh", "api", "--paginate", "--slurp", path])
         if rc != 0:
+            if "SAML" in out or "SAML" in err:
+                raise SsoRequired()
             raise GhError("falha em gh api %s (código %d): %s" % (path, rc, err.strip()[:200]))
         try:
             pages = json.loads(out)

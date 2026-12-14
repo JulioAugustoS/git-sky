@@ -1,0 +1,29 @@
+{
+ "viewer": {
+  "contributionsCollection": {
+   "pullRequestReviewContributions": {
+    "pageInfo": {
+     "hasNextPage": false,
+     "endCursor": "RCUR2"
+    },
+    "nodes": [
+     {
+      "pullRequest": {
+       "id": "PR_5"
+      }
+     },
+     {
+      "pullRequest": {
+       "id": "PR_6"
+      }
+     },
+     {
+      "pullRequest": {
+       "id": "PR_7"
+      }
+     }
+    ]
+   }
+  }
+ }
+}

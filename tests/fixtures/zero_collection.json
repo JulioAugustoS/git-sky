@@ -1,0 +1,15 @@
+{
+ "viewer": {
+  "contributionsCollection": {
+   "totalCommitContributions": 0,
+   "totalIssueContributions": 0,
+   "totalPullRequestReviewContributions": 0,
+   "totalRepositoriesWithContributedCommits": 0,
+   "contributionCalendar": {
+    "totalContributions": 0,
+    "weeks": []
+   },
+   "commitContributionsByRepository": []
+  }
+ }
+}

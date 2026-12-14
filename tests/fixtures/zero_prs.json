@@ -1,0 +1,13 @@
+{
+ "viewer": {
+  "contributionsCollection": {
+   "pullRequestContributions": {
+    "pageInfo": {
+     "hasNextPage": false,
+     "endCursor": null
+    },
+    "nodes": []
+   }
+  }
+ }
+}

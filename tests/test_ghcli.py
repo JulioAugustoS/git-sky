@@ -144,6 +144,19 @@ class RestTests(unittest.TestCase):
         self.assertEqual(Gh(r).rest_paginated("/x"), [{"a": 1}, {"a": 2}])
         self.assertEqual(r.calls[0], ["gh", "api", "--paginate", "--slurp", "/x"])
 
+    def test_rest_paginated_saml_raises_sso_required(self):
+        err = (
+            "gh: Resource protected by organization SAML enforcement. "
+            "You must grant your OAuth token access to this organization. (HTTP 403)"
+        )
+        with self.assertRaises(SsoRequired):
+            Gh(fake(1, "", err)).rest_paginated("/x")
+
+    def test_rest_paginated_saml_in_stdout_raises_sso_required(self):
+        out = '{"message":"Resource protected by organization SAML enforcement."}'
+        with self.assertRaises(SsoRequired):
+            Gh(fake(1, out, "gh: HTTP 403")).rest_paginated("/x")
+
     def test_rest_paginated_error(self):
         with self.assertRaises(ghcli.GhError):
             Gh(fake(1, "", "HTTP 404")).rest_paginated("/x")
