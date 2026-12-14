@@ -211,5 +211,44 @@ class RestTests(unittest.TestCase):
             Gh(fake(1, "", "HTTP 404")).rest_paginated("/x")
 
 
+class RestGetTests(unittest.TestCase):
+    def test_rest_get_builds_get_with_fields_and_parses(self):
+        r = fake(0, json.dumps({"total_count": 2, "items": []}))
+        data = Gh(r).rest_get("search/commits", {"q": "author:x org:y", "per_page": 100, "page": 2})
+        self.assertEqual(data["total_count"], 2)
+        self.assertEqual(r.calls[0], ["gh", "api", "-X", "GET", "search/commits",
+                                      "-f", "q=author:x org:y", "-f", "per_page=100", "-f", "page=2"])
+
+    def test_rest_get_saml_raises_sso_required(self):
+        with self.assertRaises(SsoRequired):
+            Gh(fake(1, '{"message":"Resource protected by organization SAML enforcement."}',
+                    "gh: HTTP 403")).rest_get("search/commits", {})
+
+    def test_rest_get_secondary_rate_limit(self):
+        out = '{"message":"You have exceeded a secondary rate limit. Please wait a few minutes"}'
+        with self.assertRaises(ghcli.RateLimited) as ctx:
+            Gh(fake(1, out, "gh: You have exceeded a secondary rate limit. (HTTP 403)")).rest_get("search/commits", {})
+        self.assertIsInstance(ctx.exception, ghcli.GhError)
+        self.assertEqual(str(ctx.exception), "limite de busca do GitHub atingido; tente de novo em alguns minutos")
+
+    def test_rest_get_http_429_and_403_are_rate_limit(self):
+        for err in ("gh: HTTP 429", "gh: HTTP 403"):
+            with self.assertRaises(ghcli.RateLimited):
+                Gh(fake(1, "", err)).rest_get("search/commits", {})
+
+    def test_rest_get_other_error(self):
+        with self.assertRaises(ghcli.GhError) as ctx:
+            Gh(fake(1, "", "gh: HTTP 500")).rest_get("search/commits", {})
+        self.assertNotIsInstance(ctx.exception, ghcli.RateLimited)
+
+    def test_rest_get_invalid_json(self):
+        with self.assertRaises(ghcli.GhError):
+            Gh(fake(0, "nao-json")).rest_get("search/commits", {})
+
+    def test_rest_get_not_authenticated(self):
+        with self.assertRaises(GhNotAuthenticated):
+            Gh(fake(1, "", "gh: HTTP 401 Bad credentials")).rest_get("search/commits", {})
+
+
 if __name__ == "__main__":
     unittest.main()

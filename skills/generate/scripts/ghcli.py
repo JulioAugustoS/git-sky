@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
-from typing import Callable, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 Runner = Callable[[List[str]], Tuple[int, str, str]]
 
@@ -34,6 +34,13 @@ class GhTooOld(GhError):
         super().__init__("atualize o gh (≥ 2.48)")
 
 
+class RateLimited(GhError):
+    """Limite (primário ou secundário) da busca do GitHub. Mensagem segura para exibir."""
+
+    def __init__(self):
+        super().__init__("limite de busca do GitHub atingido; tente de novo em alguns minutos")
+
+
 class SsoRequired(GhError):
     def __init__(self, org: Optional[str] = None):
         super().__init__("SAML SSO exigido para a organização")
@@ -46,6 +53,7 @@ def default_runner(args: List[str]) -> Tuple[int, str, str]:
 
 
 _SCOPES_HEADER_RE = re.compile(r"^x-oauth-scopes:[ \t]*(.*?)\s*$", re.IGNORECASE | re.MULTILINE)
+_RATE_RE = re.compile(r"rate limit|HTTP 403|HTTP 429", re.IGNORECASE)
 _UNAUTH_RE = re.compile(r"gh auth login|not logged|HTTP 401|401 Unauthorized|Bad credentials", re.IGNORECASE)
 
 
@@ -149,3 +157,26 @@ class Gh:
             else:
                 items.append(page)
         return items
+
+    def rest_get(self, path: str, params: Dict[str, Any]) -> dict:
+        """`gh api -X GET path -f k=v ...` (uma página, sem --paginate). Devolve o JSON."""
+        args = ["gh", "api", "-X", "GET", path]
+        for key, value in params.items():
+            args += ["-f", "%s=%s" % (key, value)]
+        rc, out, err = self._exec(args)
+        if rc != 0:
+            text = "%s\n%s" % (out, err)
+            if "SAML" in text:
+                raise SsoRequired()
+            if _UNAUTH_RE.search(text):
+                raise GhNotAuthenticated("gh não está autenticado (gh auth login)")
+            if _RATE_RE.search(text):
+                raise RateLimited()
+            raise GhError("falha em gh api %s (código %d): %s" % (path, rc, err.strip()[:200]))
+        try:
+            payload = json.loads(out)
+        except ValueError:
+            payload = None
+        if not isinstance(payload, dict):
+            raise GhError("resposta inválida de gh api %s" % path)
+        return payload

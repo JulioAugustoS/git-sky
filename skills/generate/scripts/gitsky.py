@@ -11,6 +11,7 @@ import json
 import os
 import pathlib
 import sys
+import time
 import urllib.request
 import webbrowser
 from datetime import datetime
@@ -19,7 +20,7 @@ from typing import Callable, List, Optional
 import build
 import collect
 from ghcli import (Gh, GhError, GhNotAuthenticated, GhNotInstalled, GhTooOld, MissingScope,
-                   SsoRequired)
+                   RateLimited, SsoRequired)
 import aggregate
 
 SSO_URL = "https://github.com/settings/connections/applications"
@@ -74,7 +75,7 @@ def _error_message(err: Exception, org: Optional[str] = None) -> str:
     if isinstance(err, SsoRequired):
         return ("a org%s exige SSO: autorize o token do gh em %s "
                 "(ou rode gh auth refresh) e tente de novo" % (" (%s)" % org if org else "", SSO_URL))
-    if isinstance(err, GhTooOld):
+    if isinstance(err, (GhTooOld, RateLimited)):
         return str(err)
     if isinstance(err, GhNotAuthenticated):
         return "rode: gh auth login"
@@ -85,7 +86,8 @@ def _error_message(err: Exception, org: Optional[str] = None) -> str:
 
 
 def _coletar(args: argparse.Namespace, gh: Gh, now: Optional[datetime],
-             fetch: Callable[[str], bytes]) -> int:
+             fetch: Callable[[str], bytes], sleep: Callable[[float], None],
+             monotonic: Callable[[], float]) -> int:
     tz = args.tz or default_tz()
     try:
         zone = aggregate.get_zone(tz)
@@ -98,7 +100,7 @@ def _coletar(args: argparse.Namespace, gh: Gh, now: Optional[datetime],
     try:
         gh.check_auth()
         if not args.org:
-            orgs, sso_hidden = collect.list_orgs_ex(gh, year, now)
+            orgs, sso_hidden = collect.list_orgs_ex(gh, year, now, sleep, monotonic)
             if not orgs:
                 if sso_hidden:
                     print(SSO_HIDDEN_MSG)
@@ -114,7 +116,8 @@ def _coletar(args: argparse.Namespace, gh: Gh, now: Optional[datetime],
                 print(SSO_HIDDEN_MSG)
             print("escolha uma org com --org")
             return 2
-        dados = collect.collect(gh, args.org, year, tz, now, hide_org=args.sem_org)
+        dados = collect.collect(gh, args.org, year, tz, now, hide_org=args.sem_org,
+                                sleep=sleep, monotonic=monotonic)
     except collect.OrgNotFound as err:
         print("org não encontrada entre as suas orgs: %s (rode sem --org para listar)" % args.org,
               file=sys.stderr)
@@ -174,7 +177,9 @@ def _montar(args: argparse.Namespace, opener: Callable[[str], object]) -> int:
 def main(argv: Optional[List[str]] = None, gh: Optional[Gh] = None,
          now: Optional[datetime] = None,
          fetch: Optional[Callable[[str], bytes]] = None,
-         opener: Optional[Callable[[str], object]] = None) -> int:
+         opener: Optional[Callable[[str], object]] = None,
+         sleep: Optional[Callable[[float], None]] = None,
+         monotonic: Optional[Callable[[], float]] = None) -> int:
     parser = argparse.ArgumentParser(prog="gitsky")
     sub = parser.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("coletar", help="coleta contribuições de uma org e grava dados.json")
@@ -189,7 +194,8 @@ def main(argv: Optional[List[str]] = None, gh: Optional[Gh] = None,
     args = parser.parse_args(argv)
     if args.cmd == "montar":
         return _montar(args, opener or webbrowser.open)
-    return _coletar(args, gh or Gh(), now, fetch or default_fetch)
+    return _coletar(args, gh or Gh(), now, fetch or default_fetch,
+                    sleep or time.sleep, monotonic or time.monotonic)
 
 
 if __name__ == "__main__":
