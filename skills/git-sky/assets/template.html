@@ -63,8 +63,8 @@ body {
   outline: 1px solid var(--glow); outline-offset: 3px;
 }
 .counter { min-width: 4em; text-align: right; font-variant-numeric: tabular-nums; }
-.viewport { flex: 1; min-height: 0; display: grid; place-items: center; padding: 0 16px 16px; }
-body.bare .toolbar, body.bare .chrome { display: none; }
+.viewport { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 0 16px 16px; }
+body.bare .toolbar, body.bare .chrome, body.bare .poster-actions, body.bare .card-save { display: none; }
 body.bare .viewport { padding: 0; }
 body.bare .stage { border-radius: 0; box-shadow: none; }
 
@@ -85,7 +85,7 @@ body.bare .stage { border-radius: 0; box-shadow: none; }
 .stage[data-format="stories"]  { --pt: 12.5cqh; --pb: 14.5cqh; --k: 1; }
 .stage[data-format="linkedin"] { --pt: 6.8cqh;  --pb: 6.4cqh;  --k: .86; }
 
-.chrome { position: absolute; z-index: 5; top: 1.6cqh; left: 3.5cqw; right: 3.5cqw; display: flex; gap: .7cqw; pointer-events: none; }
+.chrome { position: absolute; z-index: 5; top: 1.6cqh; left: 3.5cqw; right: calc(3.5cqw + clamp(24px, 5cqw, 54px) + 10px); display: flex; gap: .7cqw; pointer-events: none; }
 .chrome i { flex: 1; height: .32cqw; min-height: 2px; border-radius: 1cqw; background: rgba(236, 228, 204, .22); overflow: hidden; }
 .chrome i.on { background: rgba(236, 228, 204, .9); }
 
@@ -116,7 +116,7 @@ body.bare .stage { border-radius: 0; box-shadow: none; }
 .body { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; }
 .body.top { justify-content: flex-start; }
 .body > * { flex-shrink: 0; position: relative; z-index: 1; }
-.body > .vis, .body > .note-box, .body > .mini { flex-shrink: 1; z-index: 0; }
+.body > .vis, .body > .note-box { flex-shrink: 1; z-index: 0; }
 .foot > :last-child { white-space: nowrap; }
 .foot > .credit { white-space: normal; overflow: visible; }
 .poster .names .lbl { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
@@ -132,6 +132,7 @@ body.bare .stage { border-radius: 0; box-shadow: none; }
   overflow-wrap: anywhere;
 }
 .lbl.strong { color: var(--star); font-weight: 400; }
+.lbl.id { text-transform: none; letter-spacing: .12em; }  /* org e @login na caixa original */
 .big, .serif {
   font-family: var(--serif); font-style: italic; font-weight: 400;
   overflow-wrap: anywhere;
@@ -202,8 +203,8 @@ body.bare .stage { border-radius: 0; box-shadow: none; }
 .poster .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0 6cqw; margin-top: 3.5cqw; border-top: 1px solid var(--orbit); }
 .poster .stat { padding: 2.2cqw 0 2cqw; border-bottom: 1px solid var(--orbit); min-width: 0; }
 .poster .stat .big { font-size: 10.5cqw; }
-.poster .mini { margin-top: 4.5cqw; flex: 1 1 auto; min-height: 0; max-height: 30cqw; position: relative; }
-.poster .mini svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.poster .mini { margin-top: 4.5cqw; flex: none; }
+.poster .mini svg { display: block; width: 100%; height: auto; overflow: visible; }
 .poster .persona-line { margin-top: 3cqw; display: flex; justify-content: space-between; align-items: baseline; gap: 4cqw; }
 .poster .persona-line .serif { font-size: 7cqw; line-height: 1; }
 .stage[data-format="linkedin"] .poster .stats { grid-template-columns: repeat(3, 1fr); gap: 0 4cqw; margin-top: 3.5cqw; }
@@ -214,7 +215,44 @@ body.bare .stage { border-radius: 0; box-shadow: none; }
 .credit { display: flex; flex-direction: column; gap: .4cqw; }
 .credit .lbl { font-size: 2.1cqw; letter-spacing: .1em; text-transform: none; }
 .credit a { color: var(--star); text-decoration: none; border-bottom: 1px solid var(--orbit); }
-.poster-actions:empty { display: none; }
+
+/* ==========================================================================
+   5b. Exportação — controles (nunca entram na imagem: data-export-ignore)
+   ========================================================================== */
+.poster-actions { flex: none; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; min-height: 34px; visibility: hidden; }
+.poster-actions.is-on { visibility: visible; }
+body[data-format="stories"] .poster-actions [data-mode="linkedin"],
+body[data-format="linkedin"] .poster-actions [data-mode="stories"] { display: none; }
+.xbtn {
+  font: 400 12px/1 var(--mono); letter-spacing: .04em; color: var(--star);
+  background: rgba(236, 228, 204, .04); border: 1px solid rgba(236, 228, 204, .3); border-radius: 999px;
+  padding: 10px 14px; cursor: pointer; white-space: nowrap;
+}
+.xbtn:hover { border-color: var(--star); }
+.xbtn.primary { background: var(--star); color: var(--abyss); border-color: var(--star); }
+.xbtn[disabled] { opacity: .55; cursor: progress; }
+.xbtn:focus-visible, .card-save:focus-visible { outline: 1px solid var(--glow); outline-offset: 3px; }
+.card-save {
+  /* na mesma linha da barra de progresso: nunca cobre cabeçalho nem texto */
+  --sz: clamp(24px, 5cqw, 54px);
+  position: absolute; z-index: 6; top: max(4px, calc(1.6cqh - var(--sz) / 2)); right: 3.5cqw;
+  width: var(--sz); height: var(--sz);
+  display: grid; place-items: center; padding: 0; cursor: pointer;
+  color: var(--dim); background: rgba(2, 2, 8, .55); border: 1px solid var(--orbit); border-radius: 50%;
+}
+.card-save:hover { color: var(--star); border-color: var(--star); }
+.card-save svg { width: 46%; height: 46%; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.export-msg {
+  position: absolute; z-index: 6; left: 8cqw; right: 8cqw; bottom: 3cqh;
+  padding: 2.6cqw 3.2cqw; border-radius: 2cqw; border: 1px solid rgba(243, 217, 160, .5);
+  background: rgba(2, 2, 8, .92); color: var(--star);
+  font: italic 400 clamp(14px, 3.6cqw, 40px)/1.25 var(--serif); cursor: default;
+}
+.stage.busy::after {
+  content: 'gerando…'; position: absolute; inset: 0; z-index: 7;
+  display: grid; place-items: center; background: rgba(2, 2, 8, .86);
+  font: italic 400 clamp(18px, 5cqw, 54px)/1 var(--serif); color: var(--star);
+}
 
 /* SVG */
 .sky .st { fill: var(--star); }
@@ -258,6 +296,7 @@ body.bare .stage { border-radius: 0; box-shadow: none; }
   <div class="stage" data-format="stories" tabindex="0" aria-roledescription="carrossel" aria-label="cartões do ano">
     <div class="chrome" data-export-ignore></div>
   </div>
+  <div class="poster-actions" data-export-ignore role="group" aria-label="salvar e compartilhar"></div>
 </main>
 <script type="application/json" id="gitsky-data">__GITSKY_DATA__</script>
 <script>
@@ -367,7 +406,8 @@ body.bare .stage { border-radius: 0; box-shadow: none; }
     return out;
   }
 
-  /* calendário em duas metades; os 7 dias mais brilhantes viram constelação */
+  /* calendário em duas metades (no pôster, faixa única de 53 semanas);
+     os 7 dias mais brilhantes viram constelação */
   function calendarSvg(mini) {
     var counts = {}, max = 0;
     (cal.days || []).forEach(function (d) {
@@ -375,28 +415,28 @@ body.bare .stage { border-radius: 0; box-shadow: none; }
     });
     var days = yearDays();
     var offset = new Date(Date.UTC(D.year, 0, 1)).getUTCDay();
-    var weeks = Math.ceil((offset + days.length) / 7), per = Math.ceil(weeks / 2);
-    var cell = 10, lab = mini ? 0 : 12, gap = mini ? 8 : 10;
+    var weeks = Math.ceil((offset + days.length) / 7), per = mini ? weeks : Math.ceil(weeks / 2);
+    var cell = 10, lab = mini ? 15 : 12, gap = 10, rs = mini ? 1.3 : 1;
     var blockH = lab + 7 * cell;
-    var W = per * cell, H = blockH * 2 + gap;
+    var W = per * cell, H = mini ? blockH : blockH * 2 + gap;
     var svg = sv('svg', { viewBox: '0 0 ' + W + ' ' + H, preserveAspectRatio: 'xMinYMid meet', 'aria-hidden': 'true' });
     var g = sv('g'); svg.appendChild(g);
     var pos = {}, lastMonth = -1;
     days.forEach(function (iso, i) {
       var w = Math.floor((offset + i) / 7), dow = (offset + i) % 7;
-      var b = w < per ? 0 : 1, col = w - b * per;
+      var b = mini || w < per ? 0 : 1, col = w - b * per;
       var x = col * cell + cell / 2, y = b * (blockH + gap) + lab + dow * cell + cell / 2;
       pos[iso] = [x, y];
       var m = +iso.slice(5, 7) - 1;
-      if (!mini && m !== lastMonth) {
+      if (m !== lastMonth) {
         lastMonth = m;
-        g.appendChild(sv('text', { x: col * cell + 1, y: b * (blockH + gap) + 7, 'class': 'svg-mono', 'font-size': 5.4 }, MON[m]));
+        g.appendChild(sv('text', { x: col * cell + 1, y: b * (blockH + gap) + (mini ? 9 : 7), 'class': 'svg-mono', 'font-size': mini ? 9.5 : 5.4 }, MON[m]));
       }
       if (iso > win.to) { g.appendChild(sv('circle', { cx: x, cy: y, r: .55, fill: 'none', stroke: 'rgba(236,228,204,.18)', 'stroke-width': .35 })); return; }
       var c = counts[iso] || 0;
-      if (!c) { star(g, x, y, .75, .16); return; }
+      if (!c) { star(g, x, y, .75 * rs, .16); return; }
       var k = Math.sqrt(c / max);
-      star(g, x, y, .85 + 1.85 * k, .4 + .6 * k);
+      star(g, x, y, (.85 + 1.85 * k) * rs, .4 + .6 * k);
     });
     var top = Object.keys(counts).filter(function (k) { return counts[k] > 0; })
       .sort(function (a, b) { return counts[b] - counts[a] || (a < b ? -1 : 1); }).slice(0, 7).sort();
@@ -407,7 +447,7 @@ body.bare .stage { border-radius: 0; box-shadow: none; }
     top.forEach(function (iso) {
       var p = pos[iso], k = Math.sqrt(counts[iso] / max);
       g.appendChild(sv('circle', { cx: p[0], cy: p[1], r: 4.4 + 3 * k, 'class': 'dot glow', opacity: .12 }));
-      g.appendChild(sv('circle', { cx: p[0], cy: p[1], r: .85 + 1.85 * k, 'class': 'dot glow' }));
+      g.appendChild(sv('circle', { cx: p[0], cy: p[1], r: (.85 + 1.85 * k) * rs, 'class': 'dot glow' }));
     });
     return svg;
   }
@@ -565,10 +605,10 @@ body.bare .stage { border-radius: 0; box-shadow: none; }
      ======================================================================== */
   function frame(card, headLeft, footRight) {
     var f = h('div', 'frame');
-    add(f, add(h('header', 'head'), lbl(headLeft), lbl(orgName)));
+    add(f, add(h('header', 'head'), lbl(headLeft), lbl(orgName, 'id')));
     var body = h('div', 'body');
     f.appendChild(body);
-    var foot = add(h('footer', 'foot'), lbl('@' + login), footRight ? lbl(footRight) : null);
+    var foot = add(h('footer', 'foot'), lbl('@' + login, 'id'), footRight ? lbl(footRight) : null);
     f.appendChild(foot);
     card.appendChild(f);
     return body;
@@ -743,7 +783,7 @@ body.bare .stage { border-radius: 0; box-shadow: none; }
         var names = h('div', 'names');
         var pname = serif((D.person && D.person.name) || '@' + login, 'pname one');
         pname.dataset.fit = '1'; pname.dataset.fs = 7.4; pname.dataset.fsl = 6.4;
-        add(names, pname, lbl('@' + login));
+        add(names, pname, lbl('@' + login, 'id'));
         add(who, avatar('person', 15), names);
         b.appendChild(who);
         var ttl = big('O ano em órbita', 12, 9.5); ttl.classList.add('title');
@@ -758,7 +798,6 @@ body.bare .stage { border-radius: 0; box-shadow: none; }
         var pl = rv(h('div', 'persona-line'), 4);
         add(pl, lbl('constelação'), serif((D.persona && D.persona.name) || ''));
         b.appendChild(pl);
-        b.appendChild(h('div', 'poster-actions'));
       } }
   ];
 
@@ -783,6 +822,7 @@ body.bare .stage { border-radius: 0; box-shadow: none; }
   var stage = document.querySelector('.stage');
   var chrome = stage.querySelector('.chrome');
   var counter = document.querySelector('.counter');
+  var posterBar = document.querySelector('.poster-actions');
   var built = [];
 
   CARDS.forEach(function (def) {
@@ -832,6 +872,8 @@ body.bare .stage { border-radius: 0; box-shadow: none; }
     var cs = getComputedStyle(vp);
     var aw = vp.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
     var ah = vp.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    var bar = vp.querySelector('.poster-actions');
+    if (bar && getComputedStyle(bar).display !== 'none') ah -= bar.offsetHeight + parseFloat(cs.rowGap || 0);
     var scale = Math.min(aw / f.w, ah / f.h);
     stage.style.width = Math.max(1, Math.floor(f.w * scale)) + 'px';
     stage.style.height = Math.max(1, Math.floor(f.h * scale)) + 'px';
@@ -847,6 +889,7 @@ body.bare .stage { border-radius: 0; box-shadow: none; }
     while (chrome.firstChild) chrome.removeChild(chrome.firstChild);
     state.cards.forEach(function (c, i) { chrome.appendChild(h('i', i <= state.index ? 'on' : '')); });
     counter.textContent = (state.index + 1) + ' / ' + state.cards.length;
+    posterBar.classList.toggle('is-on', active.id === 'poster');
   }
 
   function go(delta) { if (state.cards[state.index + delta]) { stage.classList.remove('static'); show(state.index + delta, true); } }
@@ -856,6 +899,7 @@ body.bare .stage { border-radius: 0; box-shadow: none; }
     var currentId = state.cards[state.index] && state.cards[state.index].id;
     state.format = fmtName;
     stage.dataset.format = fmtName;
+    document.body.dataset.format = fmtName;
     document.querySelectorAll('.seg button').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.format === fmtName)); });
     var f = FORMATS[fmtName];
     built.forEach(function (c) { paintSky(c.el, c.def, f.w, f.h); });
@@ -898,6 +942,314 @@ body.bare .stage { border-radius: 0; box-shadow: none; }
     b.addEventListener('click', function () { stage.classList.remove('static'); setFormat(b.dataset.format); });
   });
   window.addEventListener('resize', function () { layoutStage(); fitAll(); });
+
+  /* ========================================================================
+     6. Exportação: PNG por cartão, carrossel PDF e legendas
+     ======================================================================== */
+  var SAFARI_MSG = 'Seu navegador bloqueou a imagem. Abra este arquivo no Chrome, Edge ou Firefox para salvar.';
+  var CREDIT = '@JulioAugustoS · git-sky';
+  var STORY_SET = ['abertura', 'commits', 'persona', 'poster'];
+  var MAX_PAGES = 15;
+  var fileSlug = (org ? String(org.login || '') : 'voce').toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || 'voce';
+
+  /* PDF 1.4 mínimo: Catalog, Pages e, por página, Page + Image (JPEG) + conteúdo.
+     Função pura: recebe os bytes dos JPEGs e devolve os bytes do PDF. */
+  /* buildPdf:start */
+  function buildPdf(jpegs, width, height) {
+    if (!jpegs || !jpegs.length || jpegs.length > 15) throw new Error('buildPdf: de 1 a 15 imagens');
+    var W = Math.round(Number(width)), H = Math.round(Number(height));
+    if (!(W > 0 && H > 0)) throw new Error('buildPdf: tamanho inválido');
+    function ascii(str) {
+      var a = new Uint8Array(str.length);
+      for (var i = 0; i < str.length; i++) a[i] = str.charCodeAt(i) & 255;
+      return a;
+    }
+    function pad10(v) { var s = String(v); while (s.length < 10) s = '0' + s; return s; }
+    var chunks = [], length = 0, offsets = [];
+    function push(c) { if (typeof c === 'string') c = ascii(c); chunks.push(c); length += c.length; }
+    function obj(num, parts) { offsets[num] = length; push(num + ' 0 obj\n'); parts.forEach(push); push('\nendobj\n'); }
+    var count = jpegs.length, kids = [], size = 3 + 3 * count;
+    for (var i = 0; i < count; i++) kids.push((3 + 3 * i) + ' 0 R');
+    push('%PDF-1.4\n%âãÏÓ\n');
+    obj(1, ['<< /Type /Catalog /Pages 2 0 R >>']);
+    obj(2, ['<< /Type /Pages /Kids [' + kids.join(' ') + '] /Count ' + count + ' >>']);
+    var content = 'q ' + W + ' 0 0 ' + H + ' 0 0 cm /Im0 Do Q';
+    for (var j = 0; j < count; j++) {
+      var jpg = jpegs[j], p = 3 + 3 * j;
+      if (!(jpg instanceof Uint8Array) || jpg.length < 4 || jpg[0] !== 0xff || jpg[1] !== 0xd8) throw new Error('buildPdf: página ' + (j + 1) + ' não é JPEG');
+      obj(p, ['<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + W + ' ' + H + '] /Resources << /XObject << /Im0 ' + (p + 1) + ' 0 R >> >> /Contents ' + (p + 2) + ' 0 R >>']);
+      obj(p + 1, ['<< /Type /XObject /Subtype /Image /Width ' + W + ' /Height ' + H +
+        ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + jpg.length + ' >>\nstream\n', jpg, '\nendstream']);
+      obj(p + 2, ['<< /Length ' + content.length + ' >>\nstream\n' + content + '\nendstream']);
+    }
+    var xrefAt = length;
+    push('xref\n0 ' + size + '\n0000000000 65535 f \n');
+    for (var k = 1; k < size; k++) push(pad10(offsets[k]) + ' 00000 n \n');
+    push('trailer\n<< /Size ' + size + ' /Root 1 0 R >>\nstartxref\n' + xrefAt + '\n%%EOF\n');
+    var out = new Uint8Array(length), pos = 0;
+    chunks.forEach(function (c) { out.set(c, pos); pos += c.length; });
+    /* confere no array final: cada offset da xref aponta para "N 0 obj" */
+    for (var m = 1; m < size; m++) {
+      var tag = m + ' 0 obj', at = offsets[m];
+      for (var q = 0; q < tag.length; q++) if (out[at + q] !== tag.charCodeAt(q)) throw new Error('buildPdf: xref inconsistente no objeto ' + m);
+    }
+    return out;
+  }
+  /* buildPdf:end */
+
+  function loadImg(src) {
+    return new Promise(function (res, rej) {
+      var im = new Image();
+      im.onload = function () { res(im); };
+      im.onerror = function () { rej(new Error('o navegador não carregou a imagem do cartão')); };
+      im.src = src;
+    });
+  }
+  function canvasBlob(canvas, type, quality) {
+    /* Safari marca o canvas como inseguro (foreignObject) e toBlob lança SecurityError */
+    return new Promise(function (res, rej) {
+      try { canvas.toBlob(function (b) { if (b) res(b); else rej(new Error('imagem vazia')); }, type, quality); }
+      catch (e) { rej(e); }
+    });
+  }
+  function blobBytes(blob) {
+    if (blob.arrayBuffer) return blob.arrayBuffer().then(function (b) { return new Uint8Array(b); });
+    return new Promise(function (res, rej) {
+      var r = new FileReader();
+      r.onload = function () { res(new Uint8Array(r.result)); };
+      r.onerror = function () { rej(r.error); };
+      r.readAsArrayBuffer(blob);
+    });
+  }
+  var cssText = null;
+  function exportCss() {
+    if (cssText === null) {
+      cssText = Array.prototype.map.call(document.querySelectorAll('head style'), function (st) { return st.textContent; }).join('\n')
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    }
+    return cssText;
+  }
+
+  /* fundo do cartão desenhado direto no canvas (mesmo gradiente do CSS .card) */
+  function paintBackground(x, W, H, gx) {
+    x.fillStyle = '#020208'; x.fillRect(0, 0, W, H);
+    var rx = 1.3 * W, ry = .75 * H, s = ry / rx, cx = gx * W, cy = -.06 * H;
+    x.save();
+    x.translate(cx, cy); x.scale(1, s);
+    var g = x.createRadialGradient(0, 0, 0, 0, 0, rx);
+    g.addColorStop(0, '#1a1c3a'); g.addColorStop(.46, '#07081a'); g.addColorStop(1, '#020208');
+    x.fillStyle = g; x.fillRect(-cx, -cy / s, W, H / s);
+    x.restore();
+  }
+  /* assinatura no rodapé de cada imagem (o pôster já tem a dele) */
+  function paintCredit(x, W, H, fmtName) {
+    x.save();
+    x.font = "300 23px 'JetBrains Mono', ui-monospace, monospace";
+    if ('letterSpacing' in x) x.letterSpacing = '3px';
+    x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.fillStyle = 'rgba(236, 228, 204, .5)';
+    x.fillText(CREDIT, W / 2, fmtName === 'stories' ? H - 222 : H - 42);
+    x.restore();
+  }
+
+  /* um cartão -> canvas W×H: fundo no canvas + clone em <svg><foreignObject> com CSS e fontes inline */
+  function snapshot(id, fmtName) {
+    var f = FORMATS[fmtName];
+    if (!f) return Promise.reject(new Error('formato inválido: ' + fmtName));
+    if (state.format !== fmtName) setFormat(fmtName);
+    var entry = null;
+    built.forEach(function (c) { if (c.id === id) entry = c; });
+    return window.__render(id).then(function () {
+      var fontReady = document.fonts && document.fonts.load ? document.fonts.load("300 23px 'JetBrains Mono'").catch(function () {}) : null;
+      var clone = entry.el.cloneNode(true);
+      clone.querySelectorAll('[data-export-ignore]').forEach(function (e) { e.parentNode.removeChild(e); });
+      clone.classList.remove('enter'); clone.classList.add('is-active');
+      clone.style.background = 'none';
+      var markup = new XMLSerializer().serializeToString(clone);
+      var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + f.w + '" height="' + f.h + '">' +
+        '<foreignObject x="0" y="0" width="' + f.w + '" height="' + f.h + '">' +
+        '<div xmlns="http://www.w3.org/1999/xhtml" class="stage static" data-format="' + fmtName + '" ' +
+        'style="width:' + f.w + 'px;height:' + f.h + 'px;border-radius:0;box-shadow:none;background:transparent">' +
+        '<style>' + exportCss() + '</style>' + markup + '</div></foreignObject></svg>';
+      return Promise.all([loadImg('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)), fontReady]);
+    }).then(function (r) {
+      var im = r[0];
+      return (im.decode ? im.decode().catch(function () {}) : Promise.resolve()).then(function () {
+        var canvas = document.createElement('canvas');
+        canvas.width = f.w; canvas.height = f.h;
+        var x = canvas.getContext('2d');
+        paintBackground(x, f.w, f.h, (parseFloat(entry.def.gx) || 72) / 100);
+        x.drawImage(im, 0, 0, f.w, f.h);
+        if (!entry.def.poster) paintCredit(x, f.w, f.h, fmtName);
+        return canvas;
+      });
+    });
+  }
+
+  /* exportações em fila; depois, a tela volta ao formato e cartão de antes */
+  var queue = Promise.resolve();
+  function exclusive(job) {
+    var run = queue.then(function () {
+      var before = { format: state.format, id: state.cards[state.index] && state.cards[state.index].id, statik: stage.classList.contains('static') };
+      stage.classList.add('busy');
+      function restore() {
+        if (state.format !== before.format) setFormat(before.format);
+        var idx = 0;
+        state.cards.forEach(function (c, i) { if (c.id === before.id) idx = i; });
+        show(idx, false);
+        if (!before.statik) stage.classList.remove('static');
+        stage.classList.remove('busy');
+      }
+      return job().then(function (v) { restore(); return v; }, function (e) { restore(); throw e; });
+    });
+    queue = run.catch(function () {});
+    return run;
+  }
+
+  window.__retrato = function (id, format) {
+    var fmtName = format || state.format;
+    if (!FORMATS[fmtName]) return Promise.reject(new Error('formato inválido: ' + fmtName));
+    var ok = built.some(function (c) { return c.id === id && !(fmtName === 'linkedin' && c.def.linkedin === false); });
+    if (!ok) return Promise.reject(new Error('cartão indisponível neste formato: ' + id));
+    return exclusive(function () {
+      return snapshot(id, fmtName).then(function (canvas) { return canvasBlob(canvas, 'image/png'); });
+    });
+  };
+
+  window.__carrossel = function () {
+    return exclusive(function () {
+      setFormat('linkedin');
+      var ids = window.__cards.map(function (c) { return c.id; }).slice(0, MAX_PAGES);
+      var pages = [];
+      return ids.reduce(function (p, id) {
+        return p.then(function () { return snapshot(id, 'linkedin'); })
+          .then(function (canvas) { return canvasBlob(canvas, 'image/jpeg', 0.92); })
+          .then(blobBytes)
+          .then(function (bytes) { pages.push(bytes); });
+      }, Promise.resolve()).then(function () {
+        return new Blob([buildPdf(pages, FORMATS.linkedin.w, FORMATS.linkedin.h)], { type: 'application/pdf' });
+      });
+    });
+  };
+
+  /* entrega: no celular, a folha de compartilhar do sistema; no computador, download */
+  var coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+  function download(blob, name) {
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = name; a.style.display = 'none';
+    document.body.appendChild(a); a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.parentNode.removeChild(a); }, 5000);
+  }
+  function deliver(items) {
+    var files = null;
+    try { files = items.map(function (o) { return new File([o.blob], o.name, { type: o.blob.type }); }); } catch (e) { files = null; }
+    if (coarse && files && navigator.canShare && navigator.share && navigator.canShare({ files: files })) {
+      return navigator.share({ files: files }).then(function () { return 'share'; }, function (e) {
+        if (e && e.name === 'AbortError') return 'cancel';
+        return downloadAll();
+      });
+    }
+    return downloadAll();
+    function downloadAll() {
+      return items.reduce(function (p, o, i) {
+        return p.then(function () {
+          download(o.blob, o.name);
+          return i < items.length - 1 ? new Promise(function (r) { setTimeout(r, 450); }) : null;
+        });
+      }, Promise.resolve()).then(function () { return 'download'; });
+    }
+  }
+  function fileName(id, fmtName, ext) { return 'git-sky-' + fileSlug + '-' + D.year + '-' + id + '-' + fmtName + '.' + ext; }
+
+  /* aviso no próprio cartão quando o navegador bloqueia a imagem (Safari) */
+  function warn(err) {
+    if (window.console) console.error('git-sky: exportação falhou', err);
+    var active = state.cards[state.index];
+    if (!active) return;
+    var old = active.el.querySelector('.export-msg');
+    if (old) old.parentNode.removeChild(old);
+    var msg = h('div', 'export-msg', SAFARI_MSG);
+    msg.setAttribute('role', 'alert'); msg.setAttribute('data-export-ignore', '');
+    msg.addEventListener('click', function (ev) { ev.stopPropagation(); if (msg.parentNode) msg.parentNode.removeChild(msg); });
+    active.el.appendChild(msg);
+    setTimeout(function () { if (msg.parentNode) msg.parentNode.removeChild(msg); }, 12000);
+  }
+  function busyButton(btn, task) {
+    if (btn.disabled) return;
+    btn.disabled = true; btn.setAttribute('aria-busy', 'true');
+    task().catch(warn).then(function () { btn.disabled = false; btn.removeAttribute('aria-busy'); });
+  }
+
+  function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
+    return new Promise(function (res, rej) {
+      var ta = h('textarea'); ta.value = text; ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+      document.body.removeChild(ta);
+      if (ok) res(); else rej(new Error('cópia recusada'));
+    });
+  }
+
+  function xbtn(label, mode, primary, onClick) {
+    var b = h('button', 'xbtn' + (primary ? ' primary' : ''), label);
+    b.type = 'button';
+    if (mode) b.dataset.mode = mode;
+    b.addEventListener('click', function (ev) { ev.stopPropagation(); onClick(b); });
+    return b;
+  }
+
+  /* ícone "salvar este cartão" no topo de cada cartão */
+  built.forEach(function (c) {
+    var b = h('button', 'card-save');
+    b.type = 'button'; b.title = 'salvar este cartão';
+    b.setAttribute('aria-label', 'salvar este cartão'); b.setAttribute('data-export-ignore', '');
+    var icon = sv('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' });
+    icon.appendChild(sv('path', { d: 'M12 3v12M6.5 9.5 12 15l5.5-5.5M4 20h16' }));
+    b.appendChild(icon);
+    b.addEventListener('click', function (ev) {
+      ev.stopPropagation();
+      var fmtName = state.format;
+      busyButton(b, function () {
+        return window.__retrato(c.id, fmtName).then(function (blob) { return deliver([{ blob: blob, name: fileName(c.id, fmtName, 'png') }]); });
+      });
+    });
+    c.el.appendChild(b);
+  });
+
+  /* barra do pôster */
+  add(posterBar,
+    xbtn('Salvar pra story', 'stories', true, function (btn) {
+      busyButton(btn, function () {
+        var ids = STORY_SET.filter(function (id) { return built.some(function (c) { return c.id === id; }); });
+        var items = [];
+        return ids.reduce(function (p, id) {
+          return p.then(function () { return window.__retrato(id, 'stories'); })
+            .then(function (blob) { items.push({ blob: blob, name: fileName(id, 'stories', 'png') }); });
+        }, Promise.resolve()).then(function () { return deliver(items); });
+      });
+    }),
+    xbtn('Baixar carrossel (PDF)', 'linkedin', true, function (btn) {
+      busyButton(btn, function () {
+        return window.__carrossel().then(function (blob) { return deliver([{ blob: blob, name: 'git-sky-' + fileSlug + '-' + D.year + '-carrossel.pdf' }]); });
+      });
+    }),
+    xbtn('Salvar pôster 4:5', 'linkedin', false, function (btn) {
+      busyButton(btn, function () {
+        return window.__retrato('poster', 'linkedin').then(function (blob) { return deliver([{ blob: blob, name: fileName('poster', 'linkedin', 'png') }]); });
+      });
+    }));
+  [['stories', T.legenda_stories], ['linkedin', T.legenda_linkedin]].forEach(function (pair) {
+    if (!pair[1]) return;
+    posterBar.appendChild(xbtn('Copiar legenda', pair[0], false, function (btn) {
+      if (btn.disabled) return;
+      btn.disabled = true;
+      copyText(String(pair[1])).then(function () { btn.textContent = 'Legenda copiada'; }, function () { btn.textContent = 'Não deu pra copiar'; })
+        .then(function () { setTimeout(function () { btn.textContent = 'Copiar legenda'; btn.disabled = false; }, 1800); });
+    }));
+  });
 
   /* hash opcional: #linkedin, #stories/mapa, #linkedin/poster/bare (prévia sem barra) */
   var hp = location.hash.replace(/^#/, '').split('/');
