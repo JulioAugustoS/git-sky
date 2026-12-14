@@ -1,6 +1,6 @@
 ---
-name: git-sky
-description: Gera a retrospectiva do ano da pessoa no GitHub, para uma organização, em cartões de story (PNG 1080×1920) e carrossel de LinkedIn (PDF 1080×1350), no tema "Observatório". Use quando a pessoa pedir "/git-sky", "minha retrospectiva do github", "meu ano no github", "git-sky da org X", "faz meu git-sky".
+name: generate
+description: Gera a retrospectiva do ano da pessoa no GitHub, para uma organização, em cartões de story (PNG 1080×1920) e carrossel de LinkedIn (PDF 1080×1350), no tema "Observatório". Use quando a pessoa pedir "/git-sky:generate", "/git-sky", "minha retrospectiva do github", "meu ano no github", "git-sky da org X", "faz meu git-sky".
 ---
 
 # git-sky
