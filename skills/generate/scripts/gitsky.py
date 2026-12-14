@@ -19,8 +19,8 @@ from typing import Callable, List, Optional
 
 import build
 import collect
-from ghcli import (Gh, GhError, GhNotAuthenticated, GhNotInstalled, GhTooOld, MissingScope,
-                   RateLimited, SsoRequired)
+from ghcli import (Gh, GhError, GhNotAuthenticated, GhNotInstalled, MissingScope, RateLimited,
+                   SsoRequired)
 import aggregate
 
 SSO_URL = "https://github.com/settings/connections/applications"
@@ -75,7 +75,7 @@ def _error_message(err: Exception, org: Optional[str] = None) -> str:
     if isinstance(err, SsoRequired):
         return ("a org%s exige SSO: autorize o token do gh em %s "
                 "(ou rode gh auth refresh) e tente de novo" % (" (%s)" % org if org else "", SSO_URL))
-    if isinstance(err, (GhTooOld, RateLimited)):
+    if isinstance(err, RateLimited):
         return str(err)
     if isinstance(err, GhNotAuthenticated):
         return "rode: gh auth login"

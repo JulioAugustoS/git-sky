@@ -70,7 +70,7 @@ python3 skills/generate/scripts/gitsky.py montar --abrir         # --saida
 Como nenhum nome de repo é gravado, a conferência é pela própria busca do GitHub, a mesma fonte da coleta. Em github.com/search, troque `<org>` e as datas pela sua janela:
 
 - PRs: `author:@me org:<org> type:pr created:2026-01-01..2026-12-31` (acrescente `is:merged` para os mergeados)
-- PRs revisados: `reviewed-by:@me org:<org> type:pr created:2026-01-01..2026-12-31`
+- PRs revisados: `reviewed-by:@me -author:@me org:<org> type:pr created:2026-01-01..2026-12-31`
 - Issues: `author:@me org:<org> type:issue created:2026-01-01..2026-12-31`
 - Commits (aba Commits): `author:<seu-login> org:<org> author-date:2026-01-01..2026-12-31`
 

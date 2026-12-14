@@ -34,7 +34,6 @@ Os comandos ficam em `scripts/gitsky.py`, dentro da pasta desta skill (use o dir
   - Falta de escopo `read:org`: `! gh auth refresh -s read:org`.
   - Org com SSO: a pessoa autoriza o token do `gh` em https://github.com/settings/connections/applications (ou `! gh auth refresh`) e roda de novo.
   - Org não encontrada: o login precisa estar entre as orgs listadas sem `--org`. Se o script acrescentar o aviso de SSO, a org pode estar bloqueada por SSO: autorizar o token e rodar de novo.
-  - `gh` antigo (sem `--slurp`): a mensagem pede "atualize o gh (≥ 2.48)".
 - Tokens de app ou fine-grained passam na checagem de escopo sem que `read:org` seja verificado; se for o caso, a falha aparece só nas consultas à org. Sugira usar o login normal do `gh`.
 - Se `dados.json` estiver ausente ou inválido, `montar` avisa; rode `coletar` de novo.
 

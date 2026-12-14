@@ -55,6 +55,8 @@ _SEARCH = """query($q: String!, $first: Int!, $after: String) {
 PRS_QUERY = _SEARCH % ("... on PullRequest { createdAt merged additions deletions "
                        "repository { id nameWithOwner primaryLanguage { name } } }")
 ISSUES_QUERY = _SEARCH % "... on Issue { createdAt }"
+# `reviewed-by:@me` sozinho também devolve PRs da própria pessoa
+REVIEWS_SEARCH = "reviewed-by:@me -author:@me org:%s type:pr"
 REVIEWS_QUERY_TMPL = _SEARCH.replace("%s", "... on PullRequest { id reviews(author: %s) { totalCount } }")
 
 Sleep = Callable[[float], None]
@@ -196,16 +198,23 @@ def _sliced(fetch_all: Fetch, a: date, b: date, flags: Set[str]) -> List[Dict[st
 
 def _graphql_fetcher(gh: Gh, query: str, base_q: str, sleep: Sleep):
     def page(variables: Dict[str, Any], size: List[int]) -> Dict[str, Any]:
-        for attempt in range(TRANSIENT_RETRIES + 1):
+        limited = transient = 0
+        while True:
             variables["first"] = size[0]
             try:
                 return (gh.graphql(query, variables).get("search")) or {}
-            except GhError as err:
-                if not _is_transient(err) or attempt == TRANSIENT_RETRIES:
+            except RateLimited:
+                if limited == RATE_RETRIES:
                     raise
+                limited += 1
+                _stderr("limite de busca do GitHub: aguardando %d s…" % int(RATE_WAIT * limited))
+                sleep(RATE_WAIT * limited)
+            except GhError as err:
+                if not _is_transient(err) or transient == TRANSIENT_RETRIES:
+                    raise
+                transient += 1
                 size[0] = max(MIN_PAGE, size[0] // 2)  # página menor estoura menos o tempo
-                sleep(TRANSIENT_WAIT * (attempt + 1))
-        return {}  # inalcançável
+                sleep(TRANSIENT_WAIT * transient)
 
     def fetch(a: date, b: date, force: bool = False):
         q = "%s created:%s" % (base_q, _span(a, b))
@@ -362,15 +371,22 @@ def collect(gh: Gh, org_login: str, year: int, tz: str, now: datetime,
     flags: Set[str] = set()
 
     # PRs autorados
+    start, end = date.fromisoformat(win["from"]), date.fromisoformat(win["to"])
+
+    def in_window(ts: Optional[str]) -> bool:
+        # os qualificadores da busca não têm fuso: descarta o que cai fora da janela local
+        return bool(ts) and win["from"] <= _local_day(str(ts), zone) <= win["to"]
+
     prs = _by_month("PRs", months, _graphql_fetcher(
         gh, PRS_QUERY, "author:@me org:%s type:pr" % org_q, sleep), flags, progress)
+    prs = [p for p in prs if in_window(p.get("createdAt"))]
     pr = aggregate.pr_stats([{"merged": bool(p.get("merged")), "additions": p.get("additions") or 0,
                               "deletions": p.get("deletions") or 0} for p in prs])
 
     # PRs revisados (reviews sem data confiável: fora do calendário)
     reviews_query = REVIEWS_QUERY_TMPL % json.dumps(login)
     reviewed = _by_month("reviews", months, _graphql_fetcher(
-        gh, reviews_query, "reviewed-by:@me org:%s type:pr" % org_q, sleep), flags, progress)
+        gh, reviews_query, REVIEWS_SEARCH % org_q, sleep), flags, progress)
     review_counts: Dict[str, int] = {}
     for n in reviewed:
         if n.get("id"):
@@ -379,6 +395,8 @@ def collect(gh: Gh, org_login: str, year: int, tz: str, now: datetime,
     # issues
     issues = _by_month("issues", months, _graphql_fetcher(
         gh, ISSUES_QUERY, "author:@me org:%s type:issue" % org_q, sleep), flags, progress)
+
+    issues = [i for i in issues if in_window(i.get("createdAt"))]
 
     # commits (REST, espaçado), dedupe por sha
     rest = _RestSearch(gh, sleep, monotonic)
@@ -390,7 +408,7 @@ def collect(gh: Gh, org_login: str, year: int, tz: str, now: datetime,
     for c in raw_commits:
         sha = c.get("sha")
         when = (((c.get("commit") or {}).get("author")) or {}).get("date")
-        if sha and when and sha not in commits:
+        if sha and in_window(when) and sha not in commits:
             commits[sha] = {"date": when, "repo": c.get("repository") or {}}
 
     # repos (commits ∪ PRs) e linguagens ponderadas por commits
@@ -423,7 +441,6 @@ def collect(gh: Gh, org_login: str, year: int, tz: str, now: datetime,
             [i["createdAt"] for i in issues if i.get("createdAt")]:
         day = _local_day(ts, zone)
         counts[day] = counts.get(day, 0) + 1
-    start, end = date.fromisoformat(win["from"]), date.fromisoformat(win["to"])
     days = [{"date": (start + timedelta(days=k)).isoformat(),
              "count": counts.get((start + timedelta(days=k)).isoformat(), 0)}
             for k in range((end - start).days + 1)]

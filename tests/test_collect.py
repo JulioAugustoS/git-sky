@@ -68,6 +68,9 @@ def acme_data():
     counts = [3, 2, 2, 2, 1, 1, 1]
     rv = [reviewed("RV%d" % i, "2026-0%d-15T12:00:00Z" % (2 + i % 3), n) for i, n in enumerate(counts)]
     rv += [dict(rv[0]), dict(rv[1])]  # a busca pode repetir um PR: conta uma vez só
+    own = reviewed("RVOWN", "2026-03-15T12:00:00Z", 5)
+    own["own"] = True  # PR da própria pessoa: `reviewed-by:@me` sozinho também o devolve
+    rv.append(own)
     issues = [issue("2026-03-03T15:00:00Z"), issue("2026-03-04T15:00:00Z"),
               issue("2026-07-01T02:00:00Z")]  # 02:00 UTC = 30/06 23:00 em São Paulo
     commits = [commit("a00", "2026-01-05T09:00:00.000-03:00", "alpha"),
@@ -104,8 +107,13 @@ class FakeClock:
 _RANGE = re.compile(r"(?:created|author-date):(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})")
 
 
+def _utc_day(ts):
+    return datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(timezone.utc).date().isoformat()
+
+
 def _in(item_date, a, b):
-    return a <= item_date[:10] <= b
+    """Como a busca: qualificadores de data sem fuso, comparados no dia UTC."""
+    return a <= _utc_day(item_date) <= b
 
 
 class FakeGh(Gh):
@@ -115,7 +123,7 @@ class FakeGh(Gh):
 
     def __init__(self, data=None, zero=False, scopes_error=None, rest_error=None, clock=None,
                  rate_failures=0, incomplete=0, saml_orgs=(), rest_saml_orgs=(),
-                 gql_502=0, rest_502=0):
+                 gql_502=0, rest_502=0, gql_rate=0):
         self.data = data or {"acme": empty_data() if zero else acme_data(), "globex": globex_data()}
         self.scopes_error = scopes_error
         self.rest_error = rest_error
@@ -124,6 +132,7 @@ class FakeGh(Gh):
         self.incomplete = incomplete
         self.saml_orgs = set(saml_orgs)
         self.gql_502 = gql_502
+        self.gql_rate = gql_rate
         self.rest_502 = rest_502
         self.firsts = []
         self.rest_saml_orgs = set(rest_saml_orgs)
@@ -148,6 +157,8 @@ class FakeGh(Gh):
             kind, key = "pr", "prs"
         assert "author:@me" in q or kind == "reviewed", q
         items = [x for x in self.data.get(org, empty_data())[key] if _in(x["createdAt"], a, b)]
+        if kind == "reviewed" and "-author:@me" in q:
+            items = [x for x in items if not x.get("own")]
         return kind, org, a, b, items
 
     def graphql(self, query, variables):
@@ -159,6 +170,9 @@ class FakeGh(Gh):
             after = variables.get("after")
             first = int(variables.get("first", 100))
             self.firsts.append(first)
+            if self.gql_rate:
+                self.gql_rate -= 1
+                raise RateLimited()
             if self.gql_502:
                 self.gql_502 -= 1
                 raise GhError("falha em gh api graphql (código 1): gh: HTTP 502")
@@ -481,6 +495,48 @@ class CollectTests(unittest.TestCase):
         gh = FakeGh(rest_502=2)
         d, _ = run_collect(gh)
         self.assertEqual(d["totals"]["commits"], 40)
+
+    def test_graphql_rate_limit_backs_off_like_rest(self):
+        gh = FakeGh(gql_rate=2)
+        d, _ = run_collect(gh)
+        self.assertEqual(d["totals"]["prs_opened"], 150)
+        self.assertIn(60.0, gh.clock.sleeps)
+        self.assertIn(120.0, gh.clock.sleeps)
+        self.assertEqual(gh.firsts[:3], [100, 100, 100])  # limite não reduz a página
+
+    def test_graphql_rate_limit_exhausted(self):
+        gh = FakeGh(gql_rate=10 ** 6)
+        with self.assertRaises(RateLimited):
+            run_collect(gh)
+        self.assertEqual(len(gh.firsts), 1 + collect.RATE_RETRIES)
+
+    def test_reviews_query_excludes_own_prs(self):
+        gh = FakeGh()
+        d, _ = run_collect(gh)
+        self.assertEqual(d["totals"]["prs_reviewed"], 7)
+        self.assertEqual(d["totals"]["reviews"], 12)
+        self.assertIn("reviewed-by:@me -author:@me", collect.REVIEWS_SEARCH)
+
+    def test_items_outside_local_window_are_dropped(self):
+        data = {"acme": empty_data()}
+        data["acme"]["commits"] = [
+            commit("x1", "2025-12-31T22:30:00.000-03:00", "alpha"),  # 01/01 01:30 UTC: a busca devolve
+            commit("x2", "2026-02-01T10:00:00.000-03:00", "alpha"),
+        ]
+        data["acme"]["prs"] = [pr(1, "2026-01-01T01:00:00Z", True, "alpha"),  # 31/12 22:00 local
+                               pr(2, "2026-02-02T15:00:00Z", True, "alpha")]
+        data["acme"]["issues"] = [issue("2026-01-01T02:59:00Z"), issue("2026-02-03T15:00:00Z")]
+        gh = FakeGh(data=data)
+        d, _ = run_collect(gh)
+        self.assertEqual(len([1 for o, a, b, p, pp, t in gh.rest_calls if a == "2026-01-01"]), 1)
+        self.assertEqual(d["first_commit"], "2026-02-01")
+        self.assertEqual(d["totals"]["commits"], 1)
+        self.assertEqual(d["totals"]["prs_opened"], 1)
+        self.assertEqual(d["totals"]["lines_added"], 10)
+        self.assertEqual(d["totals"]["issues"], 1)
+        self.assertEqual(sum(d["clock"]["by_hour"]), 1)
+        self.assertEqual(d["totals"]["contributions"], 3)
+        self.assertEqual(sum(x["count"] for x in d["calendar"]["days"]), 3)
 
     def test_no_contributions_collection_left(self):
         with open(collect.__file__, encoding="utf-8") as fh:

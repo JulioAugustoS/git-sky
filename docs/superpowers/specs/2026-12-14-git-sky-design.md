@@ -79,7 +79,7 @@ Fatiamento: a janela (`aggregate.window`) é dividida em meses civis; a busca de
 | Métrica | Origem |
 |---|---|
 | PRs abertos, mergeados, taxa, linhas +/− | GraphQL `search(type:ISSUE)` com `author:@me org:<ORG> type:pr created:A..B` (`merged`, `additions`, `deletions`) |
-| PRs revisados / reviews | `reviewed-by:@me org:<ORG> type:pr created:A..B`; PRs distintos por id; reviews = soma de `reviews(author:<login>).totalCount` |
+| PRs revisados / reviews | `reviewed-by:@me -author:@me org:<ORG> type:pr created:A..B` (sem `-author:@me` a busca também devolve PRs da própria pessoa); PRs distintos por id; reviews = soma de `reviews(author:<login>).totalCount` |
 | issues | `author:@me org:<ORG> type:issue created:A..B` |
 | commits | REST `search/commits` com `author:<login> org:<ORG> author-date:A..B`, até 10 páginas por fatia, dedupe por `sha` |
 | repos | distintos entre commits ∪ PRs (só o número) |
@@ -89,7 +89,7 @@ Fatiamento: a janela (`aggregate.window`) é dividida em meses civis; a busca de
 | calendário, dias ativos, maior sequência, maior dia | por dia local: commits + PRs abertos + issues abertas (reviews não têm data confiável) |
 | listagem de orgs | por org: `issueCount` de PRs autorados (uma query GraphQL com aliases) + `total_count` de commits (REST) |
 
-Busca REST: limite de 30 req/min. As chamadas são espaçadas (≥ 2,1 s), limite atingido espera 60/120/180 s (até 3 vezes) e depois falha com "limite de busca do GitHub atingido; tente de novo em alguns minutos". Página com `incomplete_results` é pedida de novo (até 2 vezes); se continuar incompleta, entra em `limits`. Erros transitórios da busca (HTTP 5xx/timeout, comuns em páginas pesadas) são tentados de novo até 3 vezes; no GraphQL, a página cai à metade a cada falha (100 → 50 → 25).
+Busca REST: limite de 30 req/min. As chamadas são espaçadas (≥ 2,1 s). Limite atingido (texto "rate limit"/"abuse", HTTP 429 ou erro GraphQL `RATE_LIMITED`; um 403 sem esse texto não conta), no REST ou no GraphQL, espera 60/120/180 s (até 3 vezes) e depois falha com "limite de busca do GitHub atingido; tente de novo em alguns minutos". Página com `incomplete_results` é pedida de novo (até 2 vezes); se continuar incompleta, entra em `limits`. Os qualificadores de data da busca não têm fuso: commits, PRs e issues com data local fora de [from, to] no `--tz` são descartados antes de totais, calendário, primeiro commit e relógio. Erros transitórios da busca (HTTP 5xx/timeout, comuns em páginas pesadas) são tentados de novo até 3 vezes; no GraphQL, a página cai à metade a cada falha (100 → 50 → 25).
 
 Limites conhecidos, ditos com honestidade no cartão/README:
 - Commits vêm da busca do GitHub, que indexa só a branch padrão de cada repo; squash merge = 1 commit.
