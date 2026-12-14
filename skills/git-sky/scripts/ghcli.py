@@ -94,6 +94,35 @@ class Gh:
             raise GhError("falha em gh api graphql (código %d): %s" % (rc, err.strip()[:200]))
         return payload.get("data") or {}
 
+    def graphql_partial(self, query: str, variables: dict) -> Tuple[dict, List[dict]]:
+        """Como `graphql`, mas devolve (data, errors) sem levantar por erros GraphQL.
+
+        Útil quando parte da resposta é válida (ex.: uma org com SAML entre várias).
+        Ainda levanta GhNotInstalled e GhError se não houver JSON algum.
+        """
+        args = ["gh", "api", "graphql", "-f", "query=%s" % query]
+        for key, value in variables.items():
+            if isinstance(value, bool):
+                args += ["-F", "%s=%s" % (key, "true" if value else "false")]
+            elif isinstance(value, int):
+                args += ["-F", "%s=%d" % (key, value)]
+            else:
+                args += ["-f", "%s=%s" % (key, value)]
+        rc, out, err = self._exec(args)
+        try:
+            payload = json.loads(out) if out.strip() else None
+        except ValueError:
+            payload = None
+        if not isinstance(payload, dict):
+            if _UNAUTH_RE.search("%s\n%s" % (out, err)):
+                raise GhNotAuthenticated("gh não está autenticado (gh auth login)")
+            raise GhError("falha em gh api graphql (código %d): %s" % (rc, err.strip()[:200]))
+        errors = [e for e in (payload.get("errors") or []) if isinstance(e, dict)]
+        data = payload.get("data") or {}
+        if rc != 0 and not data and not errors:
+            raise GhError("falha em gh api graphql (código %d): %s" % (rc, err.strip()[:200]))
+        return data, errors
+
     def rest_paginated(self, path: str) -> List[dict]:
         rc, out, err = self._exec(["gh", "api", "--paginate", "--slurp", path])
         if rc != 0:

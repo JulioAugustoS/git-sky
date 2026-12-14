@@ -63,13 +63,35 @@ def _range(win: Dict[str, Any]) -> Dict[str, str]:
 
 
 def _viewer(gh: Gh) -> Dict[str, Any]:
-    return gh.graphql(VIEWER_QUERY, {}).get("viewer") or {}
+    # parcial: uma org com SAML não pode derrubar a pessoa nem as outras orgs
+    data, errors = gh.graphql_partial(VIEWER_QUERY, {})
+    viewer = data.get("viewer")
+    if not viewer:
+        _raise_for(errors)
+        return {}
+    return viewer
+
+
+def _is_saml(err: Dict[str, Any]) -> bool:
+    return "SAML" in str(err.get("message", ""))
+
+
+def _raise_for(errors: List[Dict[str, Any]]) -> None:
+    if any(_is_saml(e) for e in errors):
+        raise SsoRequired()
+    if errors:
+        raise GhError("erro GraphQL: %s" % "; ".join(str(e.get("message", e)) for e in errors)[:300])
+
+
+def _org_nodes(viewer: Dict[str, Any]) -> List[Dict[str, Any]]:
+    nodes = (viewer.get("organizations") or {}).get("nodes") or []
+    return [n for n in nodes if n and n.get("login")]
 
 
 def list_orgs(gh: Gh, year: int, now: datetime) -> List[Dict[str, Any]]:
     """Orgs do viewer com contribuições na janela, ordenadas por contribuições desc."""
     win = aggregate.window(year, now)
-    nodes = (_viewer(gh).get("organizations") or {}).get("nodes") or []
+    nodes = _org_nodes(_viewer(gh))
     if not nodes:
         return []
     fields = " ".join(
@@ -78,15 +100,31 @@ def list_orgs(gh: Gh, year: int, now: datetime) -> List[Dict[str, Any]]:
         for i, n in enumerate(nodes)
     )
     query = "query($from: DateTime!, $to: DateTime!) { viewer { %s } }" % fields
-    data = (gh.graphql(query, _range(win)).get("viewer")) or {}
+    raw, errors = gh.graphql_partial(query, _range(win))
+    data = raw.get("viewer") or {}
+    sso = set()
+    for e in errors:
+        path = [str(x) for x in (e.get("path") or [])]
+        alias = next((x for x in path if re.fullmatch(r"o\d+", x)), None)
+        if _is_saml(e) and alias is not None:
+            sso.add(alias)
+        elif not data:
+            _raise_for([e])
+        elif _is_saml(e):
+            sso.update("o%d" % i for i in range(len(nodes)) if data.get("o%d" % i) is None)
+        else:
+            _raise_for([e])
     orgs = []
     for i, n in enumerate(nodes):
-        cal = ((data.get("o%d" % i) or {}).get("contributionCalendar")) or {}
+        alias = "o%d" % i
+        flagged = alias in sso
+        cal = ((data.get(alias) or {}).get("contributionCalendar")) or {}
         orgs.append({
             "login": n["login"],
             "name": n.get("name"),
             "id": n["id"],
-            "contributions": cal.get("totalContributions", 0) or 0,
+            "contributions": 0 if flagged else (cal.get("totalContributions", 0) or 0),
+            "sso_required": flagged,
         })
     return sorted(orgs, key=lambda o: (-o["contributions"], o["login"]))
 
@@ -141,7 +179,7 @@ def collect(gh: Gh, org_login: str, year: int, tz: str, now: datetime,
     win = aggregate.window(year, now)
 
     viewer = _viewer(gh)
-    org = next((n for n in (viewer.get("organizations") or {}).get("nodes") or []
+    org = next((n for n in _org_nodes(viewer)
                 if n.get("login", "").lower() == org_login.lower()), None)
     if org is None:
         raise OrgNotFound(org_login)

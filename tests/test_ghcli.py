@@ -138,6 +138,38 @@ class GraphqlTests(unittest.TestCase):
         self.assertEqual(args[args.index("s=x") - 1], "-f")
 
 
+class GraphqlPartialTests(unittest.TestCase):
+    def test_partial_returns_data_and_errors_without_raising(self):
+        out = json.dumps(SAML)
+        data, errors = Gh(fake(1, out)).graphql_partial("q", {})
+        self.assertEqual(data["viewer"], {"login": "x"})
+        self.assertEqual(len(errors), 1)
+        self.assertIn("SAML", errors[0]["message"])
+
+    def test_partial_no_errors(self):
+        data, errors = Gh(fake(0, json.dumps({"data": {"a": 1}}))).graphql_partial("q", {})
+        self.assertEqual((data, errors), ({"a": 1}, []))
+
+    def test_partial_no_json_raises_gherror(self):
+        with self.assertRaises(ghcli.GhError):
+            Gh(fake(1, "", "network down")).graphql_partial("q", {})
+
+    def test_partial_not_authenticated(self):
+        with self.assertRaises(GhNotAuthenticated):
+            Gh(fake(1, "", "To log in, run: gh auth login")).graphql_partial("q", {})
+
+    def test_partial_not_installed(self):
+        def runner(args):
+            raise FileNotFoundError("gh")
+
+        with self.assertRaises(GhNotInstalled):
+            Gh(runner).graphql_partial("q", {})
+
+    def test_graphql_unchanged_still_raises_sso(self):
+        with self.assertRaises(SsoRequired):
+            Gh(fake(1, json.dumps(SAML))).graphql("q", {})
+
+
 class RestTests(unittest.TestCase):
     def test_rest_paginated_flattens(self):
         r = fake(0, '[[{"a":1}],[{"a":2}]]')

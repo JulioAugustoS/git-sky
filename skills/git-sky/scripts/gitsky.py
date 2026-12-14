@@ -57,12 +57,12 @@ def _save_avatar(fetch: Callable[[str], bytes], url: Optional[str], path: str, l
         print("aviso: não consegui baixar o avatar (%s): %s" % (label, type(err).__name__), file=sys.stderr)
 
 
-def _error_message(err: Exception) -> str:
+def _error_message(err: Exception, org: Optional[str] = None) -> str:
     if isinstance(err, MissingScope):
         return "rode: gh auth refresh -s read:org"
     if isinstance(err, SsoRequired):
-        return ("a org exige SSO: autorize o token do gh em %s "
-                "(ou rode gh auth refresh) e tente de novo" % SSO_URL)
+        return ("a org%s exige SSO: autorize o token do gh em %s "
+                "(ou rode gh auth refresh) e tente de novo" % (" (%s)" % org if org else "", SSO_URL))
     if isinstance(err, GhNotAuthenticated):
         return "rode: gh auth login"
     if isinstance(err, GhNotInstalled):
@@ -88,7 +88,10 @@ def _coletar(args: argparse.Namespace, gh: Gh, now: Optional[datetime],
             orgs = collect.list_orgs(gh, year, now)
             print("Orgs com contribuições em %d:" % year)
             for o in orgs:
-                print("  %s  %d contribuições" % (o["login"], o["contributions"]))
+                if o.get("sso_required"):
+                    print("  %s  (exige SSO — autorize o token)" % o["login"])
+                else:
+                    print("  %s  %d contribuições" % (o["login"], o["contributions"]))
             print("escolha uma org com --org")
             return 2
         dados = collect.collect(gh, args.org, year, tz, now, hide_org=args.sem_org)
@@ -100,7 +103,7 @@ def _coletar(args: argparse.Namespace, gh: Gh, now: Optional[datetime],
         print(str(err), file=sys.stderr)
         return 1
     except GhError as err:
-        print(_error_message(err), file=sys.stderr)
+        print(_error_message(err, args.org), file=sys.stderr)
         return 1
 
     saida = os.path.abspath(os.path.expanduser(args.saida))
@@ -109,6 +112,11 @@ def _coletar(args: argparse.Namespace, gh: Gh, now: Optional[datetime],
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(dados, fh, ensure_ascii=False, indent=2)
         fh.write("\n")
+    for stale in ("avatar-org.png", "avatar-pessoa.png"):  # nunca deixar avatar de execução anterior
+        try:
+            os.remove(os.path.join(saida, stale))
+        except FileNotFoundError:
+            pass
     if dados["org"]:
         _save_avatar(fetch, dados["org"]["avatar_url"], os.path.join(saida, "avatar-org.png"), "org")
     _save_avatar(fetch, dados["person"]["avatar_url"], os.path.join(saida, "avatar-pessoa.png"), "pessoa")

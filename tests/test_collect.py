@@ -43,6 +43,9 @@ class FakeGh(Gh):
             raise self.scopes_error
         return ["read:org"]
 
+    def graphql_partial(self, query, variables):
+        return self.graphql(query, variables), []
+
     def graphql(self, query, variables):
         self.queries.append((query, dict(variables)))
         z = "zero_" if self.zero else ""
@@ -195,7 +198,60 @@ class CollectTests(unittest.TestCase):
         orgs = collect.list_orgs(FakeGh(), 2026, NOW)
         self.assertEqual([o["login"] for o in orgs], ["globex", "acme"])
         self.assertEqual(orgs[0]["contributions"], 120)
-        self.assertEqual(set(orgs[0]), {"login", "name", "id", "contributions"})
+        self.assertEqual(set(orgs[0]), {"login", "name", "id", "contributions", "sso_required"})
+
+
+SAML_ERR = {
+    "type": "FORBIDDEN",
+    "path": ["viewer", "o0"],
+    "message": "Resource protected by organization SAML enforcement.",
+}
+
+
+class PartialGh(FakeGh):
+    """Resposta parcial: a org o0 (acme) tem SAML, a o1 (globex) vem normal."""
+
+    def graphql_partial(self, query, variables):
+        if "o0:" in query:
+            return {"viewer": {"o0": None, "o1": {"contributionCalendar": {"totalContributions": 120}}}}, [SAML_ERR]
+        if "organizations(first" in query:
+            v = load("viewer.json")
+            v["viewer"]["organizations"]["nodes"][0] = None  # nó da org SAML vem nulo
+            return v, [{"message": "SAML enforcement", "path": ["viewer", "organizations", "nodes", 0]}]
+        return super().graphql_partial(query, variables)
+
+
+class PartialTests(unittest.TestCase):
+    def test_list_orgs_flags_saml_org_and_keeps_others(self):
+        class P(FakeGh):
+            def graphql_partial(self, query, variables):
+                if "o0:" in query:
+                    return PartialGh().graphql_partial(query, variables)
+                return super().graphql_partial(query, variables)
+
+        orgs = collect.list_orgs(P(), 2026, NOW)
+        by = {o["login"]: o for o in orgs}
+        self.assertEqual(by["globex"]["contributions"], 120)
+        self.assertFalse(by["globex"]["sso_required"])
+        self.assertTrue(by["acme"]["sso_required"])
+        self.assertEqual(by["acme"]["contributions"], 0)
+
+    def test_viewer_with_saml_error_on_organizations_still_returns_person(self):
+        # viewer com nó nulo + erro SAML em organizations: pessoa e demais orgs seguem
+        d = collect.collect(PartialGh(), "globex", 2026, TZ, NOW)
+        self.assertEqual(d["person"]["login"], "julia-teste")
+
+    def test_cli_lists_sso_org(self):
+        class P(PartialGh):
+            def graphql_partial(self, query, variables):
+                if "organizations(first" in query:
+                    return FakeGh.graphql_partial(self, query, variables)
+                return super().graphql_partial(query, variables)
+
+        code, out, err = run_cli(["coletar", "--tz", TZ], P())
+        self.assertEqual(code, 2)
+        self.assertIn("acme  (exige SSO — autorize o token)", out)
+        self.assertIn("globex  120 contribuições", out)
 
 
 def run_cli(argv, gh, fetch=None):
@@ -221,7 +277,7 @@ class CliTests(unittest.TestCase):
     def test_cli_sso_message(self):
         code, out, err = run_cli(["coletar", "--tz", TZ, "--org", "acme"], FakeGh(rest_error=SsoRequired()))
         self.assertEqual(code, 1)
-        self.assertIn("a org exige SSO", out + err)
+        self.assertIn("a org (acme) exige SSO", out + err)
         self.assertIn("https://github.com/settings/connections/applications", out + err)
 
     def test_cli_not_authenticated_message(self):
@@ -281,6 +337,30 @@ class CliTests(unittest.TestCase):
                 self.assertIsNone(json.load(fh)["org"])
             self.assertFalse(os.path.exists(os.path.join(tmp, "avatar-org.png")))
             self.assertTrue(os.path.exists(os.path.join(tmp, "avatar-pessoa.png")))
+
+    def test_cli_sem_org_removes_stale_org_avatar(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stale = os.path.join(tmp, "avatar-org.png")
+            with open(stale, "wb") as fh:
+                fh.write(b"velho")
+            code, out, err = run_cli(
+                ["coletar", "--tz", TZ, "--org", "acme", "--sem-org", "--saida", tmp], FakeGh()
+            )
+            self.assertEqual(code, 0, out + err)
+            self.assertFalse(os.path.exists(stale))
+
+    def test_cli_avatar_failure_removes_stale_avatars(self):
+        def boom(url):
+            raise OSError("sem rede")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            for n in ("avatar-org.png", "avatar-pessoa.png"):
+                with open(os.path.join(tmp, n), "wb") as fh:
+                    fh.write(b"velho")
+            code, out, err = run_cli(["coletar", "--tz", TZ, "--org", "acme", "--saida", tmp], FakeGh(), boom)
+            self.assertEqual(code, 0, out + err)
+            self.assertFalse(os.path.exists(os.path.join(tmp, "avatar-org.png")))
+            self.assertFalse(os.path.exists(os.path.join(tmp, "avatar-pessoa.png")))
 
     def test_cli_avatar_failure_warns_and_continues(self):
         def boom(url):
