@@ -100,7 +100,13 @@ class LanguagesTests(unittest.TestCase):
         self.assertTrue(all(x["name"] is not None for x in r))
         pcts = [x["pct"] for x in r]
         self.assertEqual(pcts, sorted(pcts, reverse=True))
-        self.assertAlmostEqual(sum(pcts), 100.0, delta=0.5)
+        self.assertEqual(pcts, [36.7, 27.5, 18.3, 9.2, 4.6])
+        self.assertLess(sum(pcts), 100.0)
+
+    def test_all_fit_in_top_sums_to_100(self):
+        r = languages([{"language": "Go", "commits": 2}, {"language": "Python", "commits": 1}])
+        self.assertEqual(r, [{"name": "Go", "pct": 66.7}, {"name": "Python", "pct": 33.3}])
+        self.assertAlmostEqual(sum(x["pct"] for x in r), 100.0, delta=0.2)
 
     def test_merges_same_language_and_empty(self):
         r = languages([{"language": "Go", "commits": 1}, {"language": "Go", "commits": 1}])

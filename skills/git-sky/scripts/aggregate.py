@@ -49,7 +49,7 @@ def distinct_reviewed(review_pr_ids: List[str]) -> int:
 
 
 def languages(repo_commits: List[Dict[str, Any]], top: int = 5) -> List[Dict[str, Any]]:
-    """Top linguagens ponderadas por commits; pct relativo às linguagens retornadas (soma ≈ 100)."""
+    """Top linguagens ponderadas por commits; pct sobre TODOS os commits com linguagem conhecida (o top pode somar < 100)."""
     totals: Dict[str, int] = {}
     for rc in repo_commits:
         lang = rc.get("language")
@@ -57,10 +57,10 @@ def languages(repo_commits: List[Dict[str, Any]], top: int = 5) -> List[Dict[str
             continue
         totals[lang] = totals.get(lang, 0) + rc["commits"]
     ranked = sorted(totals.items(), key=lambda kv: (-kv[1], kv[0]))[:top]
-    base = sum(c for _, c in ranked)
-    if base <= 0:
+    total_known = sum(totals.values())
+    if total_known <= 0:
         return []
-    return [{"name": n, "pct": round(c * 100.0 / base, 1)} for n, c in ranked]
+    return [{"name": n, "pct": round(c * 100.0 / total_known, 1)} for n, c in ranked]
 
 
 def _shift(hour: int) -> str:
