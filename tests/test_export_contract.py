@@ -14,7 +14,8 @@ except ImportError:  # executed as `python -m unittest tests.test_export_contrac
 
 import build
 
-SAFARI = "Seu navegador bloqueou a imagem. Abra este arquivo no Chrome, Edge ou Firefox para salvar."
+SAFARI = ("Seu navegador bloqueou a imagem. Abra este arquivo no Chrome, Edge ou Firefox para salvar. "
+          "No iPhone, todos os navegadores usam o mesmo motor do Safari: abra no computador.")
 
 
 def parse_pdf(data: bytes) -> dict:
@@ -63,6 +64,11 @@ class ExportContractTests(unittest.TestCase):
         for label in ("Salvar pra story", "Baixar carrossel (PDF)", "Salvar pôster 4:5",
                       "Copiar legenda", "salvar este cartão"):
             self.assertTrue(label in self.template, label)
+
+    def test_svg_image_warmed_before_draw(self):
+        # R13: a imagem SVG passa pelo aquecimento (draw descartável + nova carga) antes do drawImage final
+        self.assertTrue("function warmImg" in self.template, "function warmImg")
+        self.assertTrue("warmImg('data:image/svg+xml" in self.template, "snapshot usa warmImg")
 
     def test_credit_on_exported_images(self):
         self.assertTrue("@JulioAugustoS · git-sky" in self.template, "@JulioAugustoS · git-sky")

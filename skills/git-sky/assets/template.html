@@ -946,7 +946,7 @@ body[data-format="linkedin"] .poster-actions [data-mode="stories"] { display: no
   /* ========================================================================
      6. Exportação: PNG por cartão, carrossel PDF e legendas
      ======================================================================== */
-  var SAFARI_MSG = 'Seu navegador bloqueou a imagem. Abra este arquivo no Chrome, Edge ou Firefox para salvar.';
+  var SAFARI_MSG = 'Seu navegador bloqueou a imagem. Abra este arquivo no Chrome, Edge ou Firefox para salvar. No iPhone, todos os navegadores usam o mesmo motor do Safari: abra no computador.';
   var CREDIT = '@JulioAugustoS · git-sky';
   var STORY_SET = ['abertura', 'commits', 'persona', 'poster'];
   var MAX_PAGES = 15;
@@ -1004,6 +1004,20 @@ body[data-format="linkedin"] .poster-actions [data-mode="stories"] { display: no
       im.onerror = function () { rej(new Error('o navegador não carregou a imagem do cartão')); };
       im.src = src;
     });
+  }
+  function decoded(im) { return im.decode ? im.decode().catch(function () {}) : Promise.resolve(); }
+  /* aquecimento: no Firefox o onload da imagem SVG pode vir antes das fontes data URI internas
+     serem aplicadas. Carrega, decodifica, desenha num canvas 1×1 descartável, espera um frame
+     e carrega de novo (fontes já em cache) — a segunda imagem é a que vai para o cartão. */
+  var warmCanvas = null;
+  function warmImg(src) {
+    return loadImg(src).then(function (first) {
+      return decoded(first).then(function () {
+        if (!warmCanvas) { warmCanvas = document.createElement('canvas'); warmCanvas.width = 1; warmCanvas.height = 1; }
+        try { warmCanvas.getContext('2d').drawImage(first, 0, 0, 1, 1); } catch (e) { /* só aquece */ }
+        return new Promise(function (r) { requestAnimationFrame(function () { r(); }); });
+      });
+    }).then(function () { return loadImg(src); }).then(function (im) { return decoded(im).then(function () { return im; }); });
   }
   function canvasBlob(canvas, type, quality) {
     /* Safari marca o canvas como inseguro (foreignObject) e toBlob lança SecurityError */
@@ -1071,10 +1085,10 @@ body[data-format="linkedin"] .poster-actions [data-mode="stories"] { display: no
         '<div xmlns="http://www.w3.org/1999/xhtml" class="stage static" data-format="' + fmtName + '" ' +
         'style="width:' + f.w + 'px;height:' + f.h + 'px;border-radius:0;box-shadow:none;background:transparent">' +
         '<style>' + exportCss() + '</style>' + markup + '</div></foreignObject></svg>';
-      return Promise.all([loadImg('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)), fontReady]);
+      return Promise.all([warmImg('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)), fontReady]);
     }).then(function (r) {
       var im = r[0];
-      return (im.decode ? im.decode().catch(function () {}) : Promise.resolve()).then(function () {
+      return Promise.resolve().then(function () {
         var canvas = document.createElement('canvas');
         canvas.width = f.w; canvas.height = f.h;
         var x = canvas.getContext('2d');
