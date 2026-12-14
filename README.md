@@ -25,7 +25,7 @@ No Claude Code:
 
 ## Uso
 
-Comando: `/git-sky:git-sky`. Também dispara por linguagem natural: "faz meu git-sky", "minha retrospectiva do github", "git-sky da org X".
+Comando: `/git-sky:generate`. Também dispara por linguagem natural: "faz meu git-sky", "minha retrospectiva do github", "git-sky da org X".
 
 O fluxo:
 
@@ -39,9 +39,9 @@ Navegue com as setas do teclado ou clicando nas laterais. O seletor "stories / l
 Você também pode rodar o script direto:
 
 ```
-python3 skills/git-sky/scripts/gitsky.py coletar                # lista as orgs
-python3 skills/git-sky/scripts/gitsky.py coletar --org <login>  # --ano, --tz, --saida, --sem-org
-python3 skills/git-sky/scripts/gitsky.py montar --abrir         # --saida
+python3 skills/generate/scripts/gitsky.py coletar                # lista as orgs
+python3 skills/generate/scripts/gitsky.py coletar --org <login>  # --ano, --tz, --saida, --sem-org
+python3 skills/generate/scripts/gitsky.py montar --abrir         # --saida
 ```
 
 `--sem-org` esconde o nome e o avatar da org (vira "sua org").
@@ -80,6 +80,6 @@ Como nenhum nome de repo é gravado, a conferência é pelo próprio GitHub: abr
 
 ## Créditos e licença
 
-Feito por @JulioAugustoS. A técnica de exportação em imagem foi inspirada no [claude-wrapped](https://github.com/leolegends/claude-wrapped) de @leolegends / @feBittar (MIT). Fontes: Instrument Serif e JetBrains Mono, sob a SIL Open Font License (ver `skills/git-sky/assets/fonts/OFL.txt`). Código sob licença MIT (ver `LICENSE`).
+Feito por @JulioAugustoS. A técnica de exportação em imagem foi inspirada no [claude-wrapped](https://github.com/leolegends/claude-wrapped) de @leolegends / @feBittar (MIT). Fontes: Instrument Serif e JetBrains Mono, sob a SIL Open Font License (ver `skills/generate/assets/fonts/OFL.txt`). Código sob licença MIT (ver `LICENSE`).
 
 Projeto não oficial, sem vínculo com o GitHub, Inc.
