@@ -317,18 +317,22 @@ class CollectTests(unittest.TestCase):
         for kind in ("pr", "reviewed", "issue"):
             firsts = [(a, b) for k, o, a, b, after in gh.searches if k == kind and after is None]
             self.assertEqual(len(firsts), 12, kind)
-            self.assertEqual(firsts[0], ("2026-01-01", "2026-01-31"))
+            self.assertEqual(firsts[0], ("2025-12-31", "2026-01-31"))  # 1 dia a mais antes
             self.assertEqual(firsts[1], ("2026-02-01", "2026-02-28"))
-            self.assertEqual(firsts[-1], ("2026-12-01", "2026-12-14"))
+            self.assertEqual(firsts[-1], ("2026-12-01", "2026-12-15"))  # e 1 depois (hoje + 1)
+            for (a1, b1), (a2, b2) in zip(firsts, firsts[1:]):  # fatias sem sobreposição
+                self.assertEqual(date.fromisoformat(b1) + timedelta(days=1), date.fromisoformat(a2))
         rest_months = sorted({(a, b) for o, a, b, page, pp, t in gh.rest_calls})
         self.assertEqual(len(rest_months), 12)
-        self.assertEqual(rest_months[-1], ("2026-12-01", "2026-12-14"))
+        self.assertEqual(rest_months[0], ("2025-12-31", "2026-01-31"))
+        self.assertEqual(rest_months[-1], ("2026-12-01", "2026-12-15"))
 
     def test_full_past_year_slices(self):
         gh = FakeGh()
         d, _ = run_collect(gh, year=2025)
         firsts = [(a, b) for k, o, a, b, after in gh.searches if k == "pr" and after is None]
-        self.assertEqual(firsts[-1], ("2025-12-01", "2025-12-31"))
+        self.assertEqual(firsts[0], ("2024-12-31", "2025-01-31"))
+        self.assertEqual(firsts[-1], ("2025-12-01", "2026-01-01"))
         self.assertEqual(d["totals"]["commits"], 0)
 
     def test_graphql_pagination_with_cursor(self):
@@ -528,7 +532,7 @@ class CollectTests(unittest.TestCase):
         data["acme"]["issues"] = [issue("2026-01-01T02:59:00Z"), issue("2026-02-03T15:00:00Z")]
         gh = FakeGh(data=data)
         d, _ = run_collect(gh)
-        self.assertEqual(len([1 for o, a, b, p, pp, t in gh.rest_calls if a == "2026-01-01"]), 1)
+        self.assertEqual(len([1 for o, a, b, p, pp, t in gh.rest_calls if a == "2025-12-31"]), 1)
         self.assertEqual(d["first_commit"], "2026-02-01")
         self.assertEqual(d["totals"]["commits"], 1)
         self.assertEqual(d["totals"]["prs_opened"], 1)
@@ -537,6 +541,31 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(sum(d["clock"]["by_hour"]), 1)
         self.assertEqual(d["totals"]["contributions"], 3)
         self.assertEqual(sum(x["count"] for x in d["calendar"]["days"]), 3)
+
+    def test_last_local_day_items_counted_even_if_next_utc_day(self):
+        data = {"acme": empty_data()}
+        data["acme"]["commits"] = [
+            commit("z1", "2026-12-14T22:00:00.000-03:00", "alpha"),  # 15/12 01:00 UTC: conta
+            commit("z2", "2026-12-15T09:00:00.000-03:00", "alpha"),  # 15/12 local: fora
+        ]
+        data["acme"]["prs"] = [pr(1, "2026-12-15T01:00:00Z", True, "alpha"),   # 14/12 22:00 local
+                               pr(2, "2026-12-15T13:00:00Z", True, "alpha")]   # 15/12 local
+        data["acme"]["issues"] = [issue("2026-12-15T02:30:00Z"), issue("2026-12-15T12:00:00Z")]
+        gh = FakeGh(data=data)
+        d, _ = run_collect(gh)
+        self.assertEqual(d["totals"]["commits"], 1)
+        self.assertEqual(d["totals"]["prs_opened"], 1)
+        self.assertEqual(d["totals"]["issues"], 1)
+        days = {x["date"]: x["count"] for x in d["calendar"]["days"]}
+        self.assertEqual(days["2026-12-14"], 3)
+        self.assertEqual(d["calendar"]["days"][-1]["date"], "2026-12-14")
+        self.assertEqual(d["clock"]["by_hour"][22], 1)
+
+    def test_query_end_never_past_tomorrow(self):
+        gh = FakeGh()
+        run_collect(gh, now=datetime(2026, 12, 31, 23, 0, tzinfo=ZoneInfo(TZ)))
+        ends = {b for k, o, a, b, after in gh.searches} | {b for o, a, b, p, pp, t in gh.rest_calls}
+        self.assertEqual(max(ends), "2027-01-01")
 
     def test_no_contributions_collection_left(self):
         with open(collect.__file__, encoding="utf-8") as fh:

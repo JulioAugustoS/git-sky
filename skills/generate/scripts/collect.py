@@ -123,6 +123,21 @@ def month_slices(start: date, end: date) -> List[Tuple[date, date]]:
     return out
 
 
+def query_slices(win: Dict[str, Any], today: date) -> List[Tuple[date, date]]:
+    """Fatias mensais da janela, alargadas em 1 dia em cada ponta (sem sobreposição).
+
+    Os qualificadores de data da busca não têm fuso: o dia a mais de cada lado traz o que
+    é do primeiro/último dia local mas cai em outro dia UTC; o filtro da janela local
+    descarta o excedente. O fim nunca passa de amanhã.
+    """
+    start, end = date.fromisoformat(win["from"]), date.fromisoformat(win["to"])
+    months = month_slices(start, end)
+    one = timedelta(days=1)
+    months[0] = (months[0][0] - one, months[0][1])
+    months[-1] = (months[-1][0], min(end + one, today + one))
+    return months
+
+
 def _span(a: date, b: date) -> str:
     return "%s..%s" % (a.isoformat(), b.isoformat())
 
@@ -367,7 +382,7 @@ def collect(gh: Gh, org_login: str, year: int, tz: str, now: datetime,
         raise OrgNotFound(org_login, bool(viewer.get("_sso_hidden")))
     login, org_q = viewer["login"], org["login"]
 
-    months = month_slices(date.fromisoformat(win["from"]), date.fromisoformat(win["to"]))
+    months = query_slices(win, now.date())
     flags: Set[str] = set()
 
     # PRs autorados
