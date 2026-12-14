@@ -262,7 +262,8 @@ class FakeGh(Gh):
 
     def _history(self, query, variables):
         self._branch_gate()
-        uid, since, until = variables["uid"], variables["since"], variables["until"]
+        assert "until" not in variables and "until:" not in query  # until filtraria por data de commit
+        uid, since, until = variables["uid"], variables["since"], None
         first = int(variables["first"])
         data, errors = {}, []
         for i in self._aliases(variables):
@@ -272,6 +273,15 @@ class FakeGh(Gh):
             branch = qualified[len("refs/heads/"):]
             cursor = variables.get("c%d" % i)
             self.history_calls.append((full, branch, cursor, since, until, uid, first))
+            if branch in repo.get("broken", ()):  # erro persistente só neste alias
+                data["j%d" % i] = None
+                errors.append({"type": "INTERNAL", "path": ["j%d" % i], "message": "Something broke"})
+                continue
+            if repo.get("abuse_not_found"):
+                data["j%d" % i] = None
+                errors.append({"type": "NOT_FOUND", "path": ["j%d" % i],
+                               "message": "Could not resolve to a Repository with the name 'acme/abuse-tool'."})
+                continue
             if repo.get("missing_history"):
                 data["j%d" % i] = None
                 errors.append({"type": "FORBIDDEN", "path": ["j%d" % i], "message": "nope %s" % full})
@@ -281,12 +291,12 @@ class FakeGh(Gh):
                 continue
             nodes = [n for n in repo["history"][branch]
                      if n.get("author", "U_julia") == uid
-                     and _utc(since) <= _utc(n["authoredDate"]) <= _utc(until)]
+                     and _utc(since) <= _utc(n.get("committedDate") or n["authoredDate"])]
             start = int(cursor) if cursor else 0
             page = nodes[start:start + first]
             end = start + len(page)
             data["j%d" % i] = {"ref": {"target": {"history": {
-                "nodes": [{k: v for k, v in n.items() if k != "author"} for n in page],
+                "nodes": [{k: v for k, v in n.items() if k not in ("author", "committedDate")} for n in page],
                 "pageInfo": {"hasNextPage": end < len(nodes), "endCursor": str(end)}}}}}
         return data, errors
 
@@ -683,9 +693,9 @@ class CollectTests(unittest.TestCase):
         self.assertNotIn("repos/%s/commits", src)
 
 
-def hnode(oid, when, title="titulo-secreto", parents=1, author="U_julia"):
+def hnode(oid, when, title="titulo-secreto", parents=1, author="U_julia", committed=None):
     return {"oid": oid, "authoredDate": when, "messageHeadline": title,
-            "parents": {"totalCount": parents}, "author": author}
+            "parents": {"totalCount": parents}, "author": author, "committedDate": committed or when}
 
 
 def with_branches(branches, base=None):
@@ -808,6 +818,133 @@ class BranchTests(unittest.TestCase):
         self.assertEqual(d["totals"]["commits"], 240)
         self.assertIn(collect.LIMIT_HISTORY_CAP, d["limits"])
 
+    def test_authored_in_window_committed_later_is_counted(self):
+        branches = {"acme/segredo-alpha": {"default": "main", "refs": ["main", "develop"], "history": {
+            "develop": [hnode("rb1", "2026-12-10T12:00:00Z", committed="2027-01-05T12:00:00Z")]}}}
+        d, _ = run_collect(FakeGh(data=with_branches(branches)))
+        self.assertEqual(d["totals"]["commits"], 41)
+
+    def test_persistent_error_in_one_alias_skips_only_that_branch(self):
+        branches = alpha_branches()
+        branches["acme/segredo-alpha"]["broken"] = ("release/2026-01",)
+        gh = FakeGh(data=with_branches(branches))
+        stats = {}
+        d, err = run_collect(gh, stats=stats)
+        self.assertEqual(d["totals"]["commits"], 42)  # 40 + dv2, dv3 (develop); release pulada
+        self.assertEqual(stats["skipped"], 1)
+        self.assertIn(collect.LIMIT_BRANCH_SKIPPED, d["limits"])
+        singles = [(b, c) for r, b, c, s, u, uid, f in gh.history_calls]
+        self.assertIn(("develop", None), singles)
+        self.assertNotIn("Something", err)
+
+    def test_persistent_error_in_refs_batch_skips_only_that_repo(self):
+        class BrokenRefs(FakeGh):
+            def _refs(self, query, variables):
+                data, errors = super()._refs(query, variables)
+                for i in self._aliases(variables):
+                    if variables["n%d" % i] == "segredo-beta":
+                        data["j%d" % i] = None
+                        errors.append({"type": "INTERNAL", "path": ["j%d" % i], "message": "x"})
+                return data, errors
+        gh = BrokenRefs(data=with_branches(alpha_branches()))
+        stats = {}
+        d, _ = run_collect(gh, stats=stats)
+        self.assertEqual(d["totals"]["commits"], 43)
+        self.assertEqual(stats["skipped"], 1)
+        self.assertIn(collect.LIMIT_BRANCH_SKIPPED, d["limits"])
+
+    def test_persistent_timeout_in_branch_step_does_not_abort(self):
+        gh = FakeGh(data=with_branches(alpha_branches()))
+        gh.branch_502 = 10 ** 6
+        d, _ = run_collect(gh)
+        self.assertEqual(d["totals"]["commits"], 40)
+        self.assertIn(collect.LIMIT_BRANCH_SKIPPED, d["limits"])
+        self.assertEqual(d["totals"]["prs_opened"], 150)
+
+    def test_rate_limit_exhausted_in_branch_step_still_raises(self):
+        gh = FakeGh(data=with_branches(alpha_branches()))
+        gh.branch_rate = 10 ** 6
+        with self.assertRaises(RateLimited):
+            run_collect(gh)
+
+    def test_not_found_message_with_abuse_word_is_skipped(self):
+        branches = alpha_branches()
+        branches["acme/segredo-beta"] = {"default": "main", "refs": ["main", "develop"], "history": {},
+                                         "abuse_not_found": True}
+        gh = FakeGh(data=with_branches(branches))
+        d, _ = run_collect(gh)
+        self.assertEqual(d["totals"]["commits"], 43)
+        self.assertIn(collect.LIMIT_BRANCH_SKIPPED, d["limits"])
+
+    def test_history_page_size_resets_per_batch(self):
+        nodes = [hnode("h%03d" % i, "2026-08-01T12:%02d:%02dZ" % (i // 60, i % 60), "t%d" % i) for i in range(30)]
+        hist = {"b%02d" % k: [dict(n, oid="%s-%d" % (n["oid"], k), messageHeadline="%s-%d" % (n["messageHeadline"], k))
+                              for n in nodes[:1]] for k in range(11)}
+        refs = ["main"] + ["release/b%02d" % k for k in range(11)]
+        hist = {"release/" + k: v for k, v in hist.items()}
+        branches = {"acme/segredo-alpha": {"default": "main", "refs": refs, "history": hist}}
+        gh = FakeGh(data=with_branches(branches))
+        gh.branch_502 = 0
+        calls = []
+        orig = gh._history
+
+        def flaky(query, variables):
+            calls.append(int(variables["first"]))
+            if len(calls) == 1:
+                raise GhError("falha em gh api graphql (código 1): gh: HTTP 502")
+            return orig(query, variables)
+        gh._history = flaky
+        d, _ = run_collect(gh)
+        self.assertEqual(calls[:3], [100, 50, 100])  # 2º lote volta a 100
+        self.assertEqual(d["totals"]["commits"], 51)
+
+    def test_missing_viewer_id_uses_branches_off_sentence(self):
+        class NoId(FakeGh):
+            def graphql_partial(self, query, variables):
+                if "organizations(first" in query:
+                    v = load("viewer.json")
+                    del v["viewer"]["id"]
+                    return v, []
+                return super().graphql_partial(query, variables)
+        gh = NoId(data=with_branches(alpha_branches()))
+        d, _ = run_collect(gh)
+        self.assertEqual(gh.refs_calls, [])
+        self.assertIn(collect.LIMIT_BRANCHES_OFF, d["limits"])
+        self.assertNotIn(collect.LIMIT_BRANCHES_DEFAULT, d["limits"])
+
+    def test_same_title_same_second_in_other_repo_counts(self):
+        base = empty_data()
+        base["commits"] = [commit("s1", "2026-02-01T10:00:00.000-03:00", "alpha")]
+        branches = {"acme/segredo-beta": {"default": "main", "refs": ["main", "develop"], "history": {
+            "develop": [hnode("e1", "2026-02-01T13:00:00Z", "segredo msg")]}}}
+        base["prs"] = [pr(1, "2026-02-01T12:00:00Z", True, "beta")]
+        stats = {}
+        d, _ = run_collect(FakeGh(data=with_branches(branches, base)), stats=stats)
+        self.assertEqual(d["totals"]["commits"], 2)
+        self.assertEqual(stats["dup_key"], 0)
+
+    def test_merge_commits_from_search_still_count(self):
+        base = empty_data()
+        m = commit("m1", "2026-02-01T10:00:00.000-03:00", "alpha")
+        m["parents"] = [{"sha": "p1"}, {"sha": "p2"}]
+        m["commit"]["message"] = "Merge pull request #1 from segredo/x"
+        base["commits"] = [m, commit("s2", "2026-02-02T10:00:00.000-03:00", "alpha")]
+        d, _ = run_collect(FakeGh(data=with_branches({}, base)))
+        self.assertEqual(d["totals"]["commits"], 2)
+
+    def test_long_accented_title_dedupes_by_characters(self):
+        longo = "ação " + "çãõé" * 30
+        base = empty_data()
+        c = commit("s1", "2026-02-01T10:00:00.000-03:00", "alpha")
+        c["commit"]["message"] = longo
+        base["commits"] = [c]
+        branches = {"acme/segredo-alpha": {"default": "main", "refs": ["main", "develop"], "history": {
+            "develop": [hnode("e1", "2026-02-01T13:00:00Z", longo[:69] + "…")]}}}
+        stats = {}
+        d, _ = run_collect(FakeGh(data=with_branches(branches, base)), stats=stats)
+        self.assertEqual(d["totals"]["commits"], 1)
+        self.assertEqual(stats["dup_key"], 1)
+
     def test_default_branch_skipped_even_if_it_matches(self):
         branches = {"acme/segredo-beta": {"default": "develop", "refs": ["develop", "staging"], "history": {
             "develop": [hnode("x1", "2026-05-01T12:00:00Z")],
@@ -915,7 +1052,7 @@ class BranchTests(unittest.TestCase):
         since = {s for r, b, c, s, u, uid, f in gh.history_calls}
         until = {u for r, b, c, s, u, uid, f in gh.history_calls}
         self.assertEqual(since, {"2025-12-31T00:00:00Z"})
-        self.assertEqual(until, {"2026-12-16T00:00:00Z"})
+        self.assertEqual(until, {None})  # sem until: ele filtra pela data de commit
 
     def test_other_authors_ignored(self):
         branches = {"acme/segredo-alpha": {"default": "main", "refs": ["main", "develop"], "history": {
