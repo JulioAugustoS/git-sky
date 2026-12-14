@@ -38,14 +38,8 @@ def default_runner(args: List[str]) -> Tuple[int, str, str]:
     return proc.returncode, proc.stdout, proc.stderr
 
 
-_SCOPES_RE = re.compile(r"Token scopes:\s*(.*)")
-
-
-def _parse_scopes(text: str) -> List[str]:
-    m = _SCOPES_RE.search(text)
-    if not m:
-        return []
-    return re.findall(r"[\w:.\-]+", m.group(1).replace("'", " ").replace('"', " "))
+_SCOPES_HEADER_RE = re.compile(r"^x-oauth-scopes:[ \t]*(.*?)\s*$", re.IGNORECASE | re.MULTILINE)
+_UNAUTH_RE = re.compile(r"gh auth login|not logged|HTTP 401|401 Unauthorized|Bad credentials", re.IGNORECASE)
 
 
 class Gh:
@@ -59,11 +53,17 @@ class Gh:
             raise GhNotInstalled("gh não encontrado no PATH") from None
 
     def check_auth(self) -> List[str]:
-        rc, out, err = self._exec(["gh", "auth", "status"])
-        text = "%s\n%s" % (out, err)
-        if rc != 0 and not _SCOPES_RE.search(text):
-            raise GhNotAuthenticated("gh não está autenticado (gh auth login)")
-        scopes = _parse_scopes(text)
+        # Scopes of the ACTIVE token come from the X-OAuth-Scopes response header.
+        rc, out, err = self._exec(["gh", "api", "-i", "user"])
+        if rc != 0:
+            if _UNAUTH_RE.search("%s\n%s" % (out, err)):
+                raise GhNotAuthenticated("gh não está autenticado (gh auth login)")
+            raise GhError("falha em gh api user (código %d): %s" % (rc, err.strip()[:200]))
+        m = _SCOPES_HEADER_RE.search(out.replace("\r", "").split("\n\n", 1)[0])
+        if not m:
+            # fine-grained PATs / app tokens send no scopes header: nothing to verify
+            return []
+        scopes = [x.strip() for x in m.group(1).split(",") if x.strip()]
         if "read:org" not in scopes and "admin:org" not in scopes:
             raise MissingScope("read:org")
         return scopes

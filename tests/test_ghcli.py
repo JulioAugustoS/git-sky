@@ -29,37 +29,60 @@ def fake(rc: int = 0, out: str = "", err: str = ""):
     return runner
 
 
-AUTH_ADMIN = (
-    "github.com\n"
-    "  ✓ Logged in to github.com account x (keyring)\n"
-    "  - Token scopes: 'admin:org', 'repo'\n"
-)
-AUTH_REPO = (
-    "github.com\n"
-    "  ✓ Logged in to github.com account x (keyring)\n"
-    "  - Token scopes: 'repo'\n"
-)
+def resp(scopes=None):
+    head = "HTTP/2.0 200 OK\nContent-Type: application/json\n"
+    if scopes is not None:
+        head += "X-Oauth-Scopes: %s\n" % scopes
+    return head + "\n" + '{"login":"x"}'
 
 
 class CheckAuthTests(unittest.TestCase):
     def test_check_auth_ok_with_admin_org(self):
-        scopes = Gh(fake(0, "", AUTH_ADMIN)).check_auth()
+        r = fake(0, resp("admin:org, repo"))
+        scopes = Gh(r).check_auth()
         self.assertIn("admin:org", scopes)
         self.assertIn("repo", scopes)
+        self.assertEqual(r.calls[0], ["gh", "api", "-i", "user"])
 
-    def test_check_auth_ok_with_read_org_on_stdout(self):
-        out = "  - Token scopes: 'read:org', 'repo'\n"
-        self.assertIn("read:org", Gh(fake(0, out, "")).check_auth())
+    def test_check_auth_ok_with_read_org(self):
+        self.assertIn("read:org", Gh(fake(0, resp("read:org, repo"))).check_auth())
+
+    def test_check_auth_header_case_insensitive(self):
+        out = "HTTP/2.0 200 OK\nx-oauth-scopes: read:org\n\n{}"
+        self.assertEqual(Gh(fake(0, out)).check_auth(), ["read:org"])
 
     def test_check_auth_missing_read_org(self):
         with self.assertRaises(MissingScope) as cm:
-            Gh(fake(0, "", AUTH_REPO)).check_auth()
+            Gh(fake(0, resp("repo"))).check_auth()
         self.assertEqual(cm.exception.scope, "read:org")
+
+    def test_check_auth_empty_header_is_missing_scope(self):
+        with self.assertRaises(MissingScope):
+            Gh(fake(0, resp(""))).check_auth()
+
+    def test_check_auth_no_header_returns_empty(self):
+        # fine-grained PATs / app tokens send no X-OAuth-Scopes header
+        self.assertEqual(Gh(fake(0, resp(None))).check_auth(), [])
 
     def test_check_auth_not_logged(self):
         err = "You are not logged into any GitHub hosts. To log in, run: gh auth login\n"
         with self.assertRaises(GhNotAuthenticated):
             Gh(fake(1, "", err)).check_auth()
+
+    def test_check_auth_login_hint(self):
+        err = "gh: To use GitHub CLI in automation, set GH_TOKEN. Or run: gh auth login\n"
+        with self.assertRaises(GhNotAuthenticated):
+            Gh(fake(4, "", err)).check_auth()
+
+    def test_check_auth_http_401(self):
+        out = "HTTP/2.0 401 Unauthorized\n\n{}"
+        with self.assertRaises(GhNotAuthenticated):
+            Gh(fake(1, out, "gh: Bad credentials (HTTP 401)")).check_auth()
+
+    def test_check_auth_other_failure_is_gherror(self):
+        with self.assertRaises(ghcli.GhError) as cm:
+            Gh(fake(1, "", "dial tcp: no route to host")).check_auth()
+        self.assertNotIsInstance(cm.exception, GhNotAuthenticated)
 
     def test_gh_not_installed(self):
         def runner(args):
