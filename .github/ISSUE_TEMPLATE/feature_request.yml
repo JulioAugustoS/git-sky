@@ -1,0 +1,21 @@
+name: Feature request
+description: Suggest a new card, metric or improvement
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why is it useful?
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy
+      options:
+        - label: The idea only needs aggregate numbers (no repository names, titles or colleagues).
+          required: true

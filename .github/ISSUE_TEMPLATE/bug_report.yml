@@ -1,0 +1,43 @@
+name: Bug report
+description: Something didn't work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! **Don't paste private data**: remove repository and organization names, and never attach a real `dados.json`.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you expected and what you got instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run /git-sky:generate
+        2. Choose org …
+        3. …
+    validations:
+      required: true
+  - type: textarea
+    id: error
+    attributes:
+      label: Error message
+      description: Copy the exact message (with names removed).
+      render: text
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      placeholder: "git-sky 0.2.1 · gh 2.x · Python 3.x · macOS 15"
+    validations:
+      required: true
+  - type: dropdown
+    id: browser
+    attributes:
+      label: Browser (for export problems)
+      options: [Chrome, Edge, Firefox, Safari, Mobile browser, Not related to export]
