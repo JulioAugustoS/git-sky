@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
-from typing import Callable, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 Runner = Callable[[List[str]], Tuple[int, str, str]]
 
@@ -27,11 +27,11 @@ class MissingScope(GhError):
         self.scope = scope
 
 
-class GhTooOld(GhError):
-    """gh sem `--slurp` (< 2.48). A mensagem não carrega nomes de repo e pode ser exibida."""
+class RateLimited(GhError):
+    """Limite (primário ou secundário) da busca do GitHub. Mensagem segura para exibir."""
 
     def __init__(self):
-        super().__init__("atualize o gh (≥ 2.48)")
+        super().__init__("limite de busca do GitHub atingido; tente de novo em alguns minutos")
 
 
 class SsoRequired(GhError):
@@ -46,6 +46,8 @@ def default_runner(args: List[str]) -> Tuple[int, str, str]:
 
 
 _SCOPES_HEADER_RE = re.compile(r"^x-oauth-scopes:[ \t]*(.*?)\s*$", re.IGNORECASE | re.MULTILINE)
+# só é limite com texto explícito ou HTTP 429; um 403 qualquer (lista de IPs, sem acesso) não é
+_RATE_RE = re.compile(r"rate limit|abuse|HTTP 429|RATE_LIMITED", re.IGNORECASE)
 _UNAUTH_RE = re.compile(r"gh auth login|not logged|HTTP 401|401 Unauthorized|Bad credentials", re.IGNORECASE)
 
 
@@ -90,14 +92,21 @@ class Gh:
         except ValueError:
             payload = None
         if not isinstance(payload, dict):
+            if _RATE_RE.search("%s\n%s" % (out, err)):
+                raise RateLimited()
             raise GhError("falha em gh api graphql (código %d): %s" % (rc, err.strip()[:200]))
         errors = payload.get("errors")
         if errors:
             if any("SAML" in str(e.get("message", "")) for e in errors if isinstance(e, dict)):
                 raise SsoRequired()
+            if any(_RATE_RE.search("%s %s" % (e.get("type", ""), e.get("message", "")))
+                   for e in errors if isinstance(e, dict)):
+                raise RateLimited()
             msgs = "; ".join(str(e.get("message", e)) for e in errors if isinstance(e, dict))
             raise GhError("erro GraphQL: %s" % msgs[:300])
         if rc != 0:
+            if _RATE_RE.search("%s\n%s" % (out, err)):
+                raise RateLimited()
             raise GhError("falha em gh api graphql (código %d): %s" % (rc, err.strip()[:200]))
         return payload.get("data") or {}
 
@@ -123,29 +132,36 @@ class Gh:
         if not isinstance(payload, dict):
             if _UNAUTH_RE.search("%s\n%s" % (out, err)):
                 raise GhNotAuthenticated("gh não está autenticado (gh auth login)")
+            if _RATE_RE.search("%s\n%s" % (out, err)):
+                raise RateLimited()
             raise GhError("falha em gh api graphql (código %d): %s" % (rc, err.strip()[:200]))
         errors = [e for e in (payload.get("errors") or []) if isinstance(e, dict)]
         data = payload.get("data") or {}
         if rc != 0 and not data and not errors:
+            if _RATE_RE.search("%s\n%s" % (out, err)):
+                raise RateLimited()
             raise GhError("falha em gh api graphql (código %d): %s" % (rc, err.strip()[:200]))
         return data, errors
 
-    def rest_paginated(self, path: str) -> List[dict]:
-        rc, out, err = self._exec(["gh", "api", "--paginate", "--slurp", path])
+    def rest_get(self, path: str, params: Dict[str, Any]) -> dict:
+        """`gh api -X GET path -f k=v ...` (uma página, sem --paginate). Devolve o JSON."""
+        args = ["gh", "api", "-X", "GET", path]
+        for key, value in params.items():
+            args += ["-f", "%s=%s" % (key, value)]
+        rc, out, err = self._exec(args)
         if rc != 0:
-            if "SAML" in out or "SAML" in err:
+            text = "%s\n%s" % (out, err)
+            if "SAML" in text:
                 raise SsoRequired()
-            if re.search(r"unknown flag", err, re.IGNORECASE):
-                raise GhTooOld()
+            if _UNAUTH_RE.search(text):
+                raise GhNotAuthenticated("gh não está autenticado (gh auth login)")
+            if _RATE_RE.search(text):
+                raise RateLimited()
             raise GhError("falha em gh api %s (código %d): %s" % (path, rc, err.strip()[:200]))
         try:
-            pages = json.loads(out)
+            payload = json.loads(out)
         except ValueError:
-            raise GhError("resposta inválida de gh api %s" % path) from None
-        items: List[dict] = []
-        for page in pages:
-            if isinstance(page, list):
-                items.extend(page)
-            else:
-                items.append(page)
-        return items
+            payload = None
+        if not isinstance(payload, dict):
+            raise GhError("resposta inválida de gh api %s" % path)
+        return payload

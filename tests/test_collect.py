@@ -4,9 +4,10 @@ import contextlib
 import io
 import json
 import os
+import re
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 try:
@@ -16,11 +17,22 @@ except ImportError:  # executed as `python -m unittest tests.test_collect`
 
 import collect
 import gitsky
-from ghcli import Gh, GhError, GhNotAuthenticated, GhTooOld, MissingScope, SsoRequired
+from ghcli import Gh, GhError, GhNotAuthenticated, MissingScope, RateLimited, SsoRequired
 
 FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
 TZ = "America/Sao_Paulo"
 NOW = datetime(2026, 12, 14, 10, 0, tzinfo=ZoneInfo(TZ))
+LOGIN = "julia-teste"
+
+REPOS = {
+    "alpha": {"id": "R_alpha", "nameWithOwner": "acme/segredo-alpha", "primaryLanguage": {"name": "Go"}},
+    "beta": {"id": "R_beta", "nameWithOwner": "acme/segredo-beta", "primaryLanguage": {"name": "Python"}},
+    "gamma": {"id": "R_gamma", "nameWithOwner": "acme/segredo-gamma", "primaryLanguage": None},
+}
+
+# nomes que nunca podem sair do coletor (dados.json, stdout, stderr)
+SECRETS = ("segredo", "acme/", "Fulano", "fulano", "PR_", "RV", "R_alpha", "R_beta", "R_gamma",
+           "titulo-secreto")
 
 
 def load(name):
@@ -28,59 +40,219 @@ def load(name):
         return json.load(fh)
 
 
-class FakeGh(Gh):
-    """Roteia por substring da query/path para as fixtures. Nunca chama o gh real."""
+def pr(i, created, merged, repo):
+    return {"id": "PR_%d" % i, "createdAt": created, "merged": merged, "additions": 10,
+            "deletions": 4, "title": "titulo-secreto", "repository": dict(REPOS[repo])}
 
-    def __init__(self, zero=False, scopes_error=None, rest_error=None):
-        self.zero = zero
+
+def reviewed(rid, created, n):
+    return {"id": rid, "createdAt": created, "title": "titulo-secreto", "reviews": {"totalCount": n}}
+
+
+def issue(created):
+    return {"createdAt": created, "title": "titulo-secreto"}
+
+
+def commit(sha, when, repo):
+    r = REPOS[repo]
+    return {"sha": sha,
+            "commit": {"author": {"name": "Fulano", "date": when}, "message": "segredo msg"},
+            "author": {"login": LOGIN},
+            "repository": {"node_id": r["id"], "full_name": r["nameWithOwner"],
+                           "name": r["nameWithOwner"].split("/")[1]}}
+
+
+def acme_data():
+    prs = [pr(i, "2026-03-02T12:00:00Z", i < 70, "alpha") for i in range(120)]
+    prs += [pr(200 + i, "2026-06-01T12:00:00Z", i < 10, "gamma") for i in range(30)]
+    counts = [3, 2, 2, 2, 1, 1, 1]
+    rv = [reviewed("RV%d" % i, "2026-0%d-15T12:00:00Z" % (2 + i % 3), n) for i, n in enumerate(counts)]
+    rv += [dict(rv[0]), dict(rv[1])]  # a busca pode repetir um PR: conta uma vez só
+    own = reviewed("RVOWN", "2026-03-15T12:00:00Z", 5)
+    own["own"] = True  # PR da própria pessoa: `reviewed-by:@me` sozinho também o devolve
+    rv.append(own)
+    issues = [issue("2026-03-03T15:00:00Z"), issue("2026-03-04T15:00:00Z"),
+              issue("2026-07-01T02:00:00Z")]  # 02:00 UTC = 30/06 23:00 em São Paulo
+    commits = [commit("a00", "2026-01-05T09:00:00.000-03:00", "alpha"),
+               commit("a01", "2026-03-10T23:30:00.000-03:00", "alpha")]  # 11/03 em UTC
+    commits += [commit("a%02d" % i, "2026-03-12T14:00:00.000-03:00", "alpha") for i in range(2, 30)]
+    commits += [commit("b%02d" % i, "2026-03-13T10:00:00.000-03:00", "beta") for i in range(10)]
+    commits.append(commit("a02", "2026-03-12T14:00:00.000-03:00", "alpha"))  # duplicado
+    return {"prs": prs, "reviewed": rv, "issues": issues, "commits": commits}
+
+
+def globex_data():
+    prs = [pr(900 + i, "2026-05-02T12:00:00Z", True, "alpha") for i in range(5)]
+    commits = [commit("g%03d" % i, "2026-05-03T10:00:00.000-03:00", "alpha") for i in range(115)]
+    return {"prs": prs, "reviewed": [], "issues": [], "commits": commits}
+
+
+def empty_data():
+    return {"prs": [], "reviewed": [], "issues": [], "commits": []}
+
+
+class FakeClock:
+    def __init__(self):
+        self.now = 1000.0
+        self.sleeps = []
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+_RANGE = re.compile(r"(?:created|author-date):(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})")
+
+
+def _utc_day(ts):
+    return datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(timezone.utc).date().isoformat()
+
+
+def _in(item_date, a, b):
+    """Como a busca: qualificadores de data sem fuso, comparados no dia UTC."""
+    return a <= _utc_day(item_date) <= b
+
+
+class FakeGh(Gh):
+    """Simula a busca do GitHub sobre dados sintéticos em memória. Nunca chama o gh real."""
+
+    CAP = 1000
+
+    def __init__(self, data=None, zero=False, scopes_error=None, rest_error=None, clock=None,
+                 rate_failures=0, incomplete=0, saml_orgs=(), rest_saml_orgs=(),
+                 gql_502=0, rest_502=0, gql_rate=0):
+        self.data = data or {"acme": empty_data() if zero else acme_data(), "globex": globex_data()}
         self.scopes_error = scopes_error
         self.rest_error = rest_error
-        self.queries = []
-        self.paths = []
+        self.clock = clock or FakeClock()
+        self.rate_failures = rate_failures
+        self.incomplete = incomplete
+        self.saml_orgs = set(saml_orgs)
+        self.gql_502 = gql_502
+        self.gql_rate = gql_rate
+        self.rest_502 = rest_502
+        self.firsts = []
+        self.rest_saml_orgs = set(rest_saml_orgs)
+        self.searches = []   # (kind, org, a, b, after)
+        self.rest_calls = []  # (org, a, b, page, per_page, t)
+        self.node_ids = []
 
     def check_auth(self):
         if self.scopes_error:
             raise self.scopes_error
         return ["read:org"]
 
-    def graphql_partial(self, query, variables):
-        return self.graphql(query, variables), []
+    # --- GraphQL ---
+    def _match(self, q):
+        org = re.search(r"org:(\S+)", q).group(1)
+        a, b = _RANGE.search(q).groups()
+        if "reviewed-by:@me" in q:
+            kind, key = "reviewed", "reviewed"
+        elif "type:issue" in q:
+            kind, key = "issue", "issues"
+        else:
+            kind, key = "pr", "prs"
+        assert "author:@me" in q or kind == "reviewed", q
+        items = [x for x in self.data.get(org, empty_data())[key] if _in(x["createdAt"], a, b)]
+        if kind == "reviewed" and "-author:@me" in q:
+            items = [x for x in items if not x.get("own")]
+        return kind, org, a, b, items
 
     def graphql(self, query, variables):
-        self.queries.append((query, dict(variables)))
-        z = "zero_" if self.zero else ""
-        if "organizations(first" in query:
-            return load("viewer.json")
-        if "o0:" in query:
-            return load("orgs_contrib.json")
-        if "commitContributionsByRepository" in query:
-            return load(z + "collection.json" if self.zero else "org_collection.json")
-        if "pullRequestReviewContributions(" in query:
-            if self.zero:
-                return load("zero_reviews.json")
-            return load("reviews_page2.json" if variables.get("after") else "reviews_page1.json")
-        if "pullRequestContributions(" in query:
-            if self.zero:
-                return load("zero_prs.json")
-            return load("prs_page2.json" if variables.get("after") else "prs_page1.json")
+        if "search(" in query:
+            q = variables["q"]
+            kind, org, a, b, items = self._match(q)
+            if org in self.saml_orgs:
+                raise SsoRequired()
+            after = variables.get("after")
+            first = int(variables.get("first", 100))
+            self.firsts.append(first)
+            if self.gql_rate:
+                self.gql_rate -= 1
+                raise RateLimited()
+            if self.gql_502:
+                self.gql_502 -= 1
+                raise GhError("falha em gh api graphql (código 1): gh: HTTP 502")
+            self.searches.append((kind, org, a, b, after))
+            visible = items[:self.CAP]
+            start = int(after) if after else 0
+            page = visible[start:start + first]
+            end = start + len(page)
+            return {"search": {"issueCount": len(items),
+                               "pageInfo": {"hasNextPage": end < len(visible), "endCursor": str(end)},
+                               "nodes": page}}
         raise AssertionError("query sem rota: %s" % query[:80])
 
-    def rest_paginated(self, path):
-        self.paths.append(path)
+    def graphql_partial(self, query, variables):
+        if "organizations(first" in query:
+            return load("viewer.json"), []
+        if "nodes(ids" in query:
+            ids = re.findall(r'"(R_[a-z]+)"', query)
+            self.node_ids.extend(ids)
+            by_id = {r["id"]: r for r in REPOS.values()}
+            return {"nodes": [dict(by_id[i]) if i in by_id else None for i in ids]}, []
+        if "o0: search(" in query:
+            data, errors = {}, []
+            for alias, q in re.findall(r'(o\d+): search\(query: "([^"]*)"', query):
+                kind, org, a, b, items = self._match(q)
+                if org in self.saml_orgs:
+                    data[alias] = None
+                    errors.append({"type": "FORBIDDEN", "path": [alias],
+                                   "message": "Resource protected by organization SAML enforcement."})
+                else:
+                    data[alias] = {"issueCount": len(items)}
+            return data, errors
+        return self.graphql(query, variables), []
+
+    # --- REST ---
+    def rest_get(self, path, params):
+        assert path == "search/commits", path
+        q = params["q"]
+        m = re.search(r"author:(\S+) org:(\S+) author-date:\S+", q)
+        assert m and m.group(1) == LOGIN, q
+        org = m.group(2)
+        a, b = _RANGE.search(q).groups()
+        page, per_page = int(params.get("page", 1)), int(params.get("per_page", 30))
+        self.rest_calls.append((org, a, b, page, per_page, self.clock.now))
         if self.rest_error:
             raise self.rest_error
-        if "segredo-alpha" in path:
-            return [item for page in load("commits_alpha.json") for item in page]
-        if "segredo-beta" in path:
-            raise GhError("falha em gh api (código 1): HTTP 409 Git Repository is empty")
-        raise AssertionError("path sem rota: %s" % path)
+        if self.rate_failures:
+            self.rate_failures -= 1
+            raise RateLimited()
+        if org in self.rest_saml_orgs:
+            raise SsoRequired()
+        if self.rest_502:
+            self.rest_502 -= 1
+            raise GhError("falha em gh api search/commits (código 1): gh: HTTP 502")
+        if page * per_page > self.CAP:
+            raise GhError("HTTP 422 Only the first 1000 search results are available")
+        items = [c for c in self.data.get(org, empty_data())["commits"]
+                 if _in(c["commit"]["author"]["date"], a, b)]
+        incomplete = False
+        if self.incomplete:
+            self.incomplete -= 1
+            incomplete = True
+        start = (page - 1) * per_page
+        return {"total_count": len(items), "incomplete_results": incomplete,
+                "items": items[start:start + per_page]}
+
+
+def run_collect(gh, org="acme", year=2026, tz=TZ, now=NOW, **kw):
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        d = collect.collect(gh, org, year, tz, now, sleep=gh.clock.sleep,
+                            monotonic=gh.clock.monotonic, **kw)
+    return d, err.getvalue()
 
 
 class CollectTests(unittest.TestCase):
-    def test_collect_totals_match_fixtures(self):
-        d = collect.collect(FakeGh(), "acme", 2026, TZ, NOW)
+    def test_collect_totals(self):
+        d, _ = run_collect(FakeGh())
         t = d["totals"]
-        self.assertEqual(t["commits"], 40)
+        self.assertEqual(t["commits"], 40)  # 41 itens, 1 sha repetido
         self.assertEqual(t["prs_opened"], 150)
         self.assertEqual(t["prs_merged"], 80)
         self.assertEqual(t["merge_rate"], 53.3)
@@ -89,140 +261,393 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(t["prs_reviewed"], 7)  # 9 nós, 7 PRs distintos
         self.assertEqual(t["reviews"], 12)
         self.assertEqual(t["issues"], 3)
-        self.assertEqual(t["repos"], 2)
-        self.assertEqual(t["contributions"], 51)  # 2026-12-20 fica fora da janela
-        self.assertEqual(d["version"], "0.1.0")
+        self.assertEqual(t["repos"], 3)  # alpha e beta (commits) ∪ alpha e gamma (PRs)
+        self.assertEqual(t["contributions"], 40 + 150 + 7 + 3)
+        self.assertEqual(set(t), {"commits", "prs_opened", "prs_merged", "merge_rate", "prs_reviewed",
+                                  "reviews", "issues", "repos", "lines_added", "lines_deleted",
+                                  "contributions"})
+        self.assertEqual(d["version"], "0.2.0")
         self.assertEqual(d["year"], 2026)
         self.assertEqual(d["tz"], TZ)
-        self.assertEqual(
-            d["window"],
-            {"from": "2026-01-01", "to": "2026-12-14", "partial": True, "days_elapsed": 348},
-        )
-        self.assertEqual(d["person"]["login"], "julia-teste")
+        self.assertEqual(d["window"],
+                         {"from": "2026-01-01", "to": "2026-12-14", "partial": True, "days_elapsed": 348})
+        self.assertEqual(d["person"]["login"], LOGIN)
         self.assertEqual(d["org"]["login"], "acme")
-        cal = d["calendar"]
-        self.assertEqual(cal["active_days"], 4)
-        self.assertEqual(cal["longest_streak"], 3)
-        self.assertEqual(cal["biggest_day"], {"date": "2026-03-10", "count": 41})
         self.assertEqual(d["first_commit"], "2026-01-05")
         self.assertEqual(d["languages"], [{"name": "Go", "pct": 75.0}, {"name": "Python", "pct": 25.0}])
-        self.assertEqual(d["clock"]["peak_hour"], 12)
+        self.assertEqual(d["clock"]["peak_hour"], 14)
         self.assertEqual(d["clock"]["shift"], "tarde")
-        self.assertEqual(d["clock"]["by_hour"][12], 2)
-        self.assertEqual(d["clock"]["by_hour"][15], 1)
-        self.assertEqual(d["persona"]["id"], "cometa")
-        self.assertTrue(any("branch padrão" in x for x in d["limits"]))
-        self.assertTrue(any("linguagens" in x for x in d["limits"]))
-        self.assertFalse(any("100 repos" in x for x in d["limits"]))
+        self.assertEqual(d["clock"]["by_hour"][14], 28)
+        self.assertEqual(d["clock"]["by_hour"][23], 1)
+        self.assertEqual(sum(d["clock"]["by_hour"]), 40)
+        self.assertIn("id", d["persona"])
+        self.assertEqual(set(d), {"version", "year", "tz", "window", "person", "org", "totals",
+                                  "calendar", "first_commit", "languages", "clock", "persona", "limits"})
 
-    def test_collection_query_orders_by_occurred_at(self):
-        # a API real exige `field` em CommitContributionOrder (verificado no smoke)
-        self.assertIn("orderBy:{field:OCCURRED_AT, direction:ASC}", collect.COLLECTION_QUERY)
+    def test_limits_always_present(self):
+        d, _ = run_collect(FakeGh())
+        self.assertIn("commits vêm da busca do GitHub, que indexa só a branch padrão de cada repo", d["limits"])
+        self.assertIn("o calendário soma commits, PRs e issues; reviews não têm data", d["limits"])
+        self.assertIn("linguagens vêm dos repos onde você commitou, não do código que você escreveu",
+                      d["limits"])
+        self.assertFalse(any("1.000" in x for x in d["limits"]))
 
-    def test_collect_paginates_with_cursor(self):
+    def test_calendar_by_local_day(self):
+        d, _ = run_collect(FakeGh())
+        cal = d["calendar"]
+        days = {x["date"]: x["count"] for x in cal["days"]}
+        self.assertEqual(cal["days"][0]["date"], "2026-01-01")
+        self.assertEqual(cal["days"][-1]["date"], "2026-12-14")
+        self.assertEqual(len(cal["days"]), 348)
+        self.assertEqual(days["2026-03-10"], 1)  # commit 23:30 -03:00 fica no dia local
+        self.assertEqual(days["2026-03-11"], 0)
+        self.assertEqual(days["2026-06-30"], 1)  # issue 02:00 UTC de 01/07
+        self.assertEqual(days["2026-07-01"], 0)
+        self.assertEqual(days["2026-03-02"], 120)  # PRs abertos
+        self.assertEqual(days["2026-03-12"], 28)
+        self.assertEqual(days["2026-03-13"], 10)
+        self.assertEqual(sum(days.values()), 40 + 150 + 3)  # reviews fora do calendário
+        self.assertEqual(cal["active_days"], 9)
+        self.assertEqual(cal["longest_streak"], 3)
+        self.assertEqual(cal["biggest_day"], {"date": "2026-03-02", "count": 120})
+
+    def test_monthly_slices(self):
         gh = FakeGh()
-        collect.collect(gh, "acme", 2026, TZ, NOW)
-        pr_calls = [v for q, v in gh.queries if "pullRequestContributions(" in q]
-        self.assertEqual([v.get("after") for v in pr_calls], [None, "CUR1"])
-        rv_calls = [v for q, v in gh.queries if "pullRequestReviewContributions(" in q]
-        self.assertEqual([v.get("after") for v in rv_calls], [None, "RCUR1"])
-        self.assertTrue(all(v["id"] == "O_acme" for q, v in gh.queries if "commitContributions" in q))
+        run_collect(gh)
+        for kind in ("pr", "reviewed", "issue"):
+            firsts = [(a, b) for k, o, a, b, after in gh.searches if k == kind and after is None]
+            self.assertEqual(len(firsts), 12, kind)
+            self.assertEqual(firsts[0], ("2025-12-31", "2026-01-31"))  # 1 dia a mais antes
+            self.assertEqual(firsts[1], ("2026-02-01", "2026-02-28"))
+            self.assertEqual(firsts[-1], ("2026-12-01", "2026-12-15"))  # e 1 depois (hoje + 1)
+            for (a1, b1), (a2, b2) in zip(firsts, firsts[1:]):  # fatias sem sobreposição
+                self.assertEqual(date.fromisoformat(b1) + timedelta(days=1), date.fromisoformat(a2))
+        rest_months = sorted({(a, b) for o, a, b, page, pp, t in gh.rest_calls})
+        self.assertEqual(len(rest_months), 12)
+        self.assertEqual(rest_months[0], ("2025-12-31", "2026-01-31"))
+        self.assertEqual(rest_months[-1], ("2026-12-01", "2026-12-15"))
 
-    def test_collect_clock_request_shape(self):
+    def test_full_past_year_slices(self):
         gh = FakeGh()
-        collect.collect(gh, "acme", 2026, TZ, NOW)
-        alpha = [p for p in gh.paths if "segredo-alpha" in p][0]
-        self.assertIn("author=julia-teste", alpha)
-        self.assertIn("since=2026-01-01T00:00:00Z", alpha)
-        self.assertIn("until=2026-12-14T23:59:59Z", alpha)
-        self.assertIn("per_page=100", alpha)
-        self.assertEqual(len(gh.paths), 2)  # beta (409) é pulado, não aborta
+        d, _ = run_collect(gh, year=2025)
+        firsts = [(a, b) for k, o, a, b, after in gh.searches if k == "pr" and after is None]
+        self.assertEqual(firsts[0], ("2024-12-31", "2025-01-31"))
+        self.assertEqual(firsts[-1], ("2025-12-01", "2026-01-01"))
+        self.assertEqual(d["totals"]["commits"], 0)
+
+    def test_graphql_pagination_with_cursor(self):
+        gh = FakeGh()
+        run_collect(gh)
+        march = [after for k, o, a, b, after in gh.searches if k == "pr" and a == "2026-03-01"]
+        self.assertEqual(march, [None, "100"])
+        self.assertTrue(all(o == "acme" for k, o, a, b, after in gh.searches))
+
+    def test_rest_pagination(self):
+        data = {"acme": empty_data()}
+        data["acme"]["commits"] = [commit("c%03d" % i, "2026-04-%02dT10:00:00.000-03:00" % (1 + i % 28), "beta")
+                                   for i in range(250)]
+        gh = FakeGh(data=data)
+        d, _ = run_collect(gh)
+        april = [(page, pp) for o, a, b, page, pp, t in gh.rest_calls if a == "2026-04-01"]
+        self.assertEqual(april, [(1, 100), (2, 100), (3, 100)])
+        self.assertEqual(d["totals"]["commits"], 250)
+        # mês vazio: uma chamada só
+        self.assertEqual(len([1 for o, a, b, page, pp, t in gh.rest_calls if a == "2026-05-01"]), 1)
+
+    def test_splits_slice_over_1000(self):
+        data = {"acme": empty_data()}
+        data["acme"]["prs"] = [pr(i, "2026-11-%02dT12:00:00Z" % (1 + i % 30), True, "alpha")
+                               for i in range(1500)]
+        data["acme"]["commits"] = [commit("n%04d" % i, "2026-11-%02dT10:00:00.000-03:00" % (1 + i % 30), "alpha")
+                                   for i in range(1200)]
+        gh = FakeGh(data=data)
+        d, _ = run_collect(gh)
+        nov = sorted({(a, b) for k, o, a, b, after in gh.searches if k == "pr" and a.startswith("2026-11")})
+        self.assertEqual(nov, [("2026-11-01", "2026-11-15"), ("2026-11-01", "2026-11-30"),
+                               ("2026-11-16", "2026-11-30")])
+        self.assertEqual(d["totals"]["prs_opened"], 1500)
+        self.assertEqual(d["totals"]["commits"], 1200)
+        rest_nov = sorted({(a, b) for o, a, b, page, pp, t in gh.rest_calls if a.startswith("2026-11")})
+        self.assertEqual(rest_nov, [("2026-11-01", "2026-11-15"), ("2026-11-01", "2026-11-30"),
+                                    ("2026-11-16", "2026-11-30")])
+        self.assertTrue(all(page <= 10 for o, a, b, page, pp, t in gh.rest_calls))
+        self.assertFalse(any("1.000" in x for x in d["limits"]))
+
+    def test_single_day_over_1000_is_capped_and_flagged(self):
+        data = {"acme": empty_data()}
+        data["acme"]["prs"] = [pr(i, "2026-05-05T12:00:00Z", False, "alpha") for i in range(1100)]
+        data["acme"]["commits"] = [commit("d%04d" % i, "2026-05-05T10:00:00.000-03:00", "alpha")
+                                   for i in range(1100)]
+        gh = FakeGh(data=data)
+        d, _ = run_collect(gh)
+        self.assertEqual(d["totals"]["prs_opened"], 1000)
+        self.assertEqual(d["totals"]["commits"], 1000)
+        self.assertIn("busca limitada a 1.000 itens em algum dia", d["limits"])
+        self.assertEqual(d["limits"].count("busca limitada a 1.000 itens em algum dia"), 1)
+        self.assertTrue(any(a == b == "2026-05-05" for k, o, a, b, after in gh.searches))
+
+    def test_languages_lookup_only_for_repos_without_pr_data(self):
+        gh = FakeGh()
+        run_collect(gh)
+        self.assertEqual(gh.node_ids, ["R_beta"])
+
+    def test_rest_calls_are_spaced(self):
+        gh = FakeGh()
+        run_collect(gh)
+        times = [t for o, a, b, page, pp, t in gh.rest_calls]
+        self.assertGreater(len(times), 1)
+        gaps = [y - x for x, y in zip(times, times[1:])]
+        self.assertTrue(all(g >= collect.REST_GAP for g in gaps), gaps)
+        self.assertGreaterEqual(collect.REST_GAP, 2.1)
+
+    def test_rate_limit_retries_then_succeeds(self):
+        gh = FakeGh(rate_failures=2)
+        d, err = run_collect(gh)
+        self.assertEqual(d["totals"]["commits"], 40)
+        self.assertGreaterEqual(len([s for s in gh.clock.sleeps if s >= 60]), 2)
+
+    def test_rate_limit_exhausted(self):
+        gh = FakeGh(rate_failures=99)
+        with self.assertRaises(RateLimited) as ctx:
+            run_collect(gh)
+        self.assertEqual(str(ctx.exception), "limite de busca do GitHub atingido; tente de novo em alguns minutos")
+        self.assertEqual(len(gh.rest_calls), 1 + collect.RATE_RETRIES)
+        self.assertEqual(collect.RATE_RETRIES, 3)
+
+    def test_incomplete_results_page_is_retried(self):
+        gh = FakeGh(incomplete=1)
+        d, _ = run_collect(gh)
+        self.assertEqual(d["totals"]["commits"], 40)
+        first = [(a, page) for o, a, b, page, pp, t in gh.rest_calls[:2]]
+        self.assertEqual(first[0], first[1])
+        self.assertFalse(any("deixado" in x for x in d["limits"]))
+
+    def test_incomplete_results_persisting_adds_limit(self):
+        gh = FakeGh(incomplete=10 ** 6)
+        d, _ = run_collect(gh)
+        self.assertEqual(d["totals"]["commits"], 40)
+        self.assertIn("a busca do GitHub pode ter deixado alguns commits de fora", d["limits"])
+
+    def test_progress_on_stderr_without_names(self):
+        _, err = run_collect(FakeGh())
+        self.assertIn("coletando commits: mês 7/12", err)
+        self.assertIn("coletando PRs: mês 12/12", err)
+        for bad in SECRETS:
+            self.assertNotIn(bad, err)
 
     def test_collect_never_leaks_names(self):
-        raw = json.dumps(collect.collect(FakeGh(), "acme", 2026, TZ, NOW))
-        for bad in ("segredo-alpha", "segredo-beta", "acme/", "fulano", "Fulano", "segredo"):
+        d, err = run_collect(FakeGh())
+        raw = json.dumps(d, ensure_ascii=False)
+        for bad in SECRETS:
             self.assertNotIn(bad, raw)
+            self.assertNotIn(bad, err)
 
     def test_collect_hide_org(self):
-        d = collect.collect(FakeGh(), "acme", 2026, TZ, NOW, hide_org=True)
+        d, _ = run_collect(FakeGh(), hide_org=True)
         self.assertIsNone(d["org"])
         self.assertNotIn("acme", json.dumps(d))
 
     def test_collect_all_zero(self):
-        d = collect.collect(FakeGh(zero=True), "acme", 2026, TZ, NOW)
+        d, _ = run_collect(FakeGh(zero=True))
         for k, v in d["totals"].items():
             self.assertEqual(v, 0, k)
         self.assertIsNone(d["first_commit"])
         self.assertIsNone(d["clock"])
         self.assertIsNone(d["calendar"]["biggest_day"])
+        self.assertEqual(d["calendar"]["active_days"], 0)
         self.assertEqual(d["languages"], [])
         self.assertEqual(d["persona"]["id"], "cometa")
 
-    def test_collect_limits_flag_100_repos(self):
-        class Gh100(FakeGh):
-            def graphql(self, query, variables):
-                data = super().graphql(query, variables)
-                if "commitContributionsByRepository" in query:
-                    cc = data["viewer"]["contributionsCollection"]
-                    base = cc["commitContributionsByRepository"][1]
-                    cc["commitContributionsByRepository"] = [base] * 100
-                return data
-
-            def rest_paginated(self, path):
-                raise GhError("HTTP 404")
-
-        d = collect.collect(Gh100(), "acme", 2026, TZ, NOW)
-        self.assertTrue(any("100 repos" in x for x in d["limits"]))
-
     def test_collect_unknown_org(self):
         with self.assertRaises(collect.OrgNotFound):
-            collect.collect(FakeGh(), "nao-existe", 2026, TZ, NOW)
+            run_collect(FakeGh(), org="nao-existe")
 
-    def test_collect_sso_in_clock_propagates(self):
+    def test_collect_saml_in_search_propagates(self):
         with self.assertRaises(SsoRequired):
-            collect.collect(FakeGh(rest_error=SsoRequired()), "acme", 2026, TZ, NOW)
+            run_collect(FakeGh(saml_orgs={"acme"}))
 
-    def test_collect_other_clock_error_propagates(self):
+    def test_collect_saml_in_rest_propagates(self):
+        with self.assertRaises(SsoRequired):
+            run_collect(FakeGh(rest_error=SsoRequired()))
+
+    def test_collect_other_rest_error_propagates(self):
         with self.assertRaises(GhError):
-            collect.collect(FakeGh(rest_error=GhError("HTTP 500")), "acme", 2026, TZ, NOW)
+            run_collect(FakeGh(rest_error=GhError("HTTP 500")))
 
     def test_collect_invalid_tz(self):
         with self.assertRaises(ValueError):
-            collect.collect(FakeGh(), "acme", 2026, "Marte/Olimpo", NOW)
+            run_collect(FakeGh(), tz="Marte/Olimpo")
 
     def test_collect_future_year(self):
         with self.assertRaises(ValueError):
-            collect.collect(FakeGh(), "acme", 2027, TZ, NOW)
+            run_collect(FakeGh(), year=2027)
 
-    def test_list_orgs_sorted_desc(self):
-        orgs = collect.list_orgs(FakeGh(), 2026, NOW)
-        self.assertEqual([o["login"] for o in orgs], ["globex", "acme"])
-        self.assertEqual(orgs[0]["contributions"], 120)
+    def test_graphql_502_retries_with_smaller_pages(self):
+        gh = FakeGh(gql_502=2)
+        d, _ = run_collect(gh)
+        self.assertEqual(d["totals"]["prs_opened"], 150)
+        self.assertEqual(gh.firsts[:3], [100, 50, 25])
+        self.assertEqual(d["totals"]["reviews"], 12)
+
+    def test_graphql_502_persisting_raises(self):
+        gh = FakeGh(gql_502=10 ** 6)
+        with self.assertRaises(GhError):
+            run_collect(gh)
+        self.assertLessEqual(len(gh.firsts), 1 + collect.TRANSIENT_RETRIES)
+
+    def test_rest_502_is_retried(self):
+        gh = FakeGh(rest_502=2)
+        d, _ = run_collect(gh)
+        self.assertEqual(d["totals"]["commits"], 40)
+
+    def test_graphql_rate_limit_backs_off_like_rest(self):
+        gh = FakeGh(gql_rate=2)
+        d, _ = run_collect(gh)
+        self.assertEqual(d["totals"]["prs_opened"], 150)
+        self.assertIn(60.0, gh.clock.sleeps)
+        self.assertIn(120.0, gh.clock.sleeps)
+        self.assertEqual(gh.firsts[:3], [100, 100, 100])  # limite não reduz a página
+
+    def test_graphql_rate_limit_exhausted(self):
+        gh = FakeGh(gql_rate=10 ** 6)
+        with self.assertRaises(RateLimited):
+            run_collect(gh)
+        self.assertEqual(len(gh.firsts), 1 + collect.RATE_RETRIES)
+
+    def test_reviews_query_excludes_own_prs(self):
+        gh = FakeGh()
+        d, _ = run_collect(gh)
+        self.assertEqual(d["totals"]["prs_reviewed"], 7)
+        self.assertEqual(d["totals"]["reviews"], 12)
+        self.assertIn("reviewed-by:@me -author:@me", collect.REVIEWS_SEARCH)
+
+    def test_items_outside_local_window_are_dropped(self):
+        data = {"acme": empty_data()}
+        data["acme"]["commits"] = [
+            commit("x1", "2025-12-31T22:30:00.000-03:00", "alpha"),  # 01/01 01:30 UTC: a busca devolve
+            commit("x2", "2026-02-01T10:00:00.000-03:00", "alpha"),
+        ]
+        data["acme"]["prs"] = [pr(1, "2026-01-01T01:00:00Z", True, "alpha"),  # 31/12 22:00 local
+                               pr(2, "2026-02-02T15:00:00Z", True, "alpha")]
+        data["acme"]["issues"] = [issue("2026-01-01T02:59:00Z"), issue("2026-02-03T15:00:00Z")]
+        gh = FakeGh(data=data)
+        d, _ = run_collect(gh)
+        self.assertEqual(len([1 for o, a, b, p, pp, t in gh.rest_calls if a == "2025-12-31"]), 1)
+        self.assertEqual(d["first_commit"], "2026-02-01")
+        self.assertEqual(d["totals"]["commits"], 1)
+        self.assertEqual(d["totals"]["prs_opened"], 1)
+        self.assertEqual(d["totals"]["lines_added"], 10)
+        self.assertEqual(d["totals"]["issues"], 1)
+        self.assertEqual(sum(d["clock"]["by_hour"]), 1)
+        self.assertEqual(d["totals"]["contributions"], 3)
+        self.assertEqual(sum(x["count"] for x in d["calendar"]["days"]), 3)
+
+    def test_last_local_day_items_counted_even_if_next_utc_day(self):
+        data = {"acme": empty_data()}
+        data["acme"]["commits"] = [
+            commit("z1", "2026-12-14T22:00:00.000-03:00", "alpha"),  # 15/12 01:00 UTC: conta
+            commit("z2", "2026-12-15T09:00:00.000-03:00", "alpha"),  # 15/12 local: fora
+        ]
+        data["acme"]["prs"] = [pr(1, "2026-12-15T01:00:00Z", True, "alpha"),   # 14/12 22:00 local
+                               pr(2, "2026-12-15T13:00:00Z", True, "alpha")]   # 15/12 local
+        data["acme"]["issues"] = [issue("2026-12-15T02:30:00Z"), issue("2026-12-15T12:00:00Z")]
+        gh = FakeGh(data=data)
+        d, _ = run_collect(gh)
+        self.assertEqual(d["totals"]["commits"], 1)
+        self.assertEqual(d["totals"]["prs_opened"], 1)
+        self.assertEqual(d["totals"]["issues"], 1)
+        days = {x["date"]: x["count"] for x in d["calendar"]["days"]}
+        self.assertEqual(days["2026-12-14"], 3)
+        self.assertEqual(d["calendar"]["days"][-1]["date"], "2026-12-14")
+        self.assertEqual(d["clock"]["by_hour"][22], 1)
+
+    def test_query_end_never_past_tomorrow(self):
+        gh = FakeGh()
+        run_collect(gh, now=datetime(2026, 12, 31, 23, 0, tzinfo=ZoneInfo(TZ)))
+        ends = {b for k, o, a, b, after in gh.searches} | {b for o, a, b, p, pp, t in gh.rest_calls}
+        self.assertEqual(max(ends), "2027-01-01")
+
+    def test_reviewed_prs_filtered_to_local_window(self):
+        data = {"acme": empty_data()}
+        data["acme"]["reviewed"] = [
+            reviewed("RA", "2026-12-15T01:00:00Z", 2),  # 14/12 22:00 local: conta
+            reviewed("RB", "2026-12-15T13:00:00Z", 3),  # 15/12 local: fora
+            reviewed("RC", "2025-12-31T12:00:00Z", 4),  # from-1 (31/12 local): fora
+            reviewed("RD", "2026-01-01T02:00:00Z", 5),  # 31/12 23:00 local: fora
+        ]
+        gh = FakeGh(data=data)
+        d, _ = run_collect(gh)
+        self.assertEqual(d["totals"]["prs_reviewed"], 1)
+        self.assertEqual(d["totals"]["reviews"], 2)
+        self.assertEqual(d["totals"]["contributions"], 1)
+        self.assertIn("createdAt", collect.REVIEWS_QUERY_TMPL)
+
+    def test_no_contributions_collection_left(self):
+        with open(collect.__file__, encoding="utf-8") as fh:
+            src = fh.read()
+        self.assertNotIn("contributionsCollection(", src)
+        self.assertNotIn("repos/%s/commits", src)
+
+
+def run_list(gh):
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        res = collect.list_orgs_ex(gh, 2026, NOW, sleep=gh.clock.sleep, monotonic=gh.clock.monotonic)
+    return res, err.getvalue()
+
+
+class ListOrgsTests(unittest.TestCase):
+    def test_list_orgs_by_search_sorted_desc(self):
+        gh = FakeGh()
+        (orgs, hidden), err = run_list(gh)
+        self.assertFalse(hidden)
+        self.assertEqual([o["login"] for o in orgs], ["acme", "globex"])
+        self.assertEqual(orgs[0]["contributions"], 150 + 40 + 1)  # 41 itens de commit na busca
+        self.assertEqual(orgs[1]["contributions"], 5 + 115)
         self.assertEqual(set(orgs[0]), {"login", "name", "id", "contributions", "sso_required"})
+        self.assertEqual(sorted({o for o, a, b, page, pp, t in gh.rest_calls}), ["acme", "globex"])
+        self.assertEqual({(a, b) for o, a, b, page, pp, t in gh.rest_calls}, {("2026-01-01", "2026-12-14")})
+        self.assertEqual(len(gh.rest_calls), 2)
+        for bad in SECRETS:
+            self.assertNotIn(bad, err)
 
+    def test_list_orgs_public_wrapper(self):
+        gh = FakeGh()
+        with contextlib.redirect_stderr(io.StringIO()):
+            orgs = collect.list_orgs(gh, 2026, NOW, sleep=gh.clock.sleep, monotonic=gh.clock.monotonic)
+        self.assertEqual(orgs[0]["login"], "acme")
 
-SAML_ERR = {
-    "type": "FORBIDDEN",
-    "path": ["viewer", "o0"],
-    "message": "Resource protected by organization SAML enforcement.",
-}
+    def test_list_orgs_flags_saml_alias_and_skips_rest(self):
+        gh = FakeGh(saml_orgs={"acme"})
+        (orgs, hidden), _ = run_list(gh)
+        by = {o["login"]: o for o in orgs}
+        self.assertTrue(by["acme"]["sso_required"])
+        self.assertEqual(by["acme"]["contributions"], 0)
+        self.assertFalse(by["globex"]["sso_required"])
+        self.assertEqual(by["globex"]["contributions"], 120)
+        self.assertEqual([o for o, a, b, page, pp, t in gh.rest_calls], ["globex"])
 
+    def test_list_orgs_flags_saml_in_rest(self):
+        gh = FakeGh(rest_saml_orgs={"acme"})
+        (orgs, hidden), _ = run_list(gh)
+        by = {o["login"]: o for o in orgs}
+        self.assertTrue(by["acme"]["sso_required"])
+        self.assertEqual(by["acme"]["contributions"], 0)
+        self.assertEqual(by["globex"]["contributions"], 120)
 
-class PartialGh(FakeGh):
-    """Resposta parcial: a org o0 (acme) tem SAML, a o1 (globex) vem normal."""
+    def test_list_orgs_graphql_error_without_saml_raises(self):
+        class Broken(FakeGh):
+            def graphql_partial(self, query, variables):
+                if "o0: search(" in query:
+                    return {}, [{"message": "Something went wrong"}]
+                return super().graphql_partial(query, variables)
 
-    def graphql_partial(self, query, variables):
-        if "o0:" in query:
-            return {"viewer": {"o0": None, "o1": {"contributionCalendar": {"totalContributions": 120}}}}, [SAML_ERR]
-        if "organizations(first" in query:
-            v = load("viewer.json")
-            v["viewer"]["organizations"]["nodes"][0] = None  # nó da org SAML vem nulo
-            return v, [{"message": "SAML enforcement", "path": ["viewer", "organizations", "nodes", 0]}]
-        return super().graphql_partial(query, variables)
+        with self.assertRaises(GhError):
+            run_list(Broken())
 
 
 class NullNodeGh(FakeGh):
-    """Viewer cujo nó da org acme veio nulo por SAML; a listagem de contribuições é normal."""
+    """Viewer cujo nó da org acme veio nulo por SAML."""
 
     def graphql_partial(self, query, variables):
         if "organizations(first" in query:
@@ -233,33 +658,18 @@ class NullNodeGh(FakeGh):
 
 
 class PartialTests(unittest.TestCase):
-    def test_list_orgs_flags_saml_org_and_keeps_others(self):
-        class P(FakeGh):
-            def graphql_partial(self, query, variables):
-                if "o0:" in query:
-                    return PartialGh().graphql_partial(query, variables)
-                return super().graphql_partial(query, variables)
-
-        orgs = collect.list_orgs(P(), 2026, NOW)
-        by = {o["login"]: o for o in orgs}
-        self.assertEqual(by["globex"]["contributions"], 120)
-        self.assertFalse(by["globex"]["sso_required"])
-        self.assertTrue(by["acme"]["sso_required"])
-        self.assertEqual(by["acme"]["contributions"], 0)
-
     def test_viewer_with_saml_error_on_organizations_still_returns_person(self):
-        # viewer com nó nulo + erro SAML em organizations: pessoa e demais orgs seguem
-        d = collect.collect(PartialGh(), "globex", 2026, TZ, NOW)
-        self.assertEqual(d["person"]["login"], "julia-teste")
+        d, _ = run_collect(NullNodeGh(), org="globex")
+        self.assertEqual(d["person"]["login"], LOGIN)
+        self.assertEqual(d["totals"]["commits"], 115)
+
+    def test_list_hides_null_org_and_flags_hidden(self):
+        (orgs, hidden), _ = run_list(NullNodeGh())
+        self.assertTrue(hidden)
+        self.assertEqual([o["login"] for o in orgs], ["globex"])
 
     def test_cli_lists_sso_org(self):
-        class P(PartialGh):
-            def graphql_partial(self, query, variables):
-                if "organizations(first" in query:
-                    return FakeGh.graphql_partial(self, query, variables)
-                return super().graphql_partial(query, variables)
-
-        code, out, err = run_cli(["coletar", "--tz", TZ], P())
+        code, out, err = run_cli(["coletar", "--tz", TZ], FakeGh(saml_orgs={"acme"}))
         self.assertEqual(code, 2)
         self.assertIn("acme  (exige SSO — autorize o token)", out)
         self.assertIn("globex  120 contribuições", out)
@@ -268,7 +678,8 @@ class PartialTests(unittest.TestCase):
 def run_cli(argv, gh, fetch=None):
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-        code = gitsky.main(argv, gh=gh, now=NOW, fetch=fetch or (lambda url: b"PNG"))
+        code = gitsky.main(argv, gh=gh, now=NOW, fetch=fetch or (lambda url: b"PNG"),
+                           sleep=gh.clock.sleep, monotonic=gh.clock.monotonic)
     return code, out.getvalue(), err.getvalue()
 
 
@@ -276,8 +687,8 @@ class CliTests(unittest.TestCase):
     def test_cli_without_org_lists_and_exits_2(self):
         code, out, err = run_cli(["coletar", "--tz", TZ], FakeGh())
         self.assertEqual(code, 2)
-        self.assertIn("globex", out + err)
-        self.assertIn("120", out + err)
+        self.assertIn("globex  120 contribuições", out)
+        self.assertIn("acme  191 contribuições", out)
         self.assertIn("escolha uma org com --org", out + err)
 
     def test_cli_missing_scope_message(self):
@@ -290,6 +701,11 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("a org (acme) exige SSO", out + err)
         self.assertIn("https://github.com/settings/connections/applications", out + err)
+
+    def test_cli_rate_limit_message(self):
+        code, out, err = run_cli(["coletar", "--tz", TZ, "--org", "acme"], FakeGh(rate_failures=99))
+        self.assertEqual(code, 1)
+        self.assertIn("limite de busca do GitHub atingido; tente de novo em alguns minutos", err)
 
     def test_cli_not_authenticated_message(self):
         code, out, err = run_cli(["coletar", "--tz", TZ], FakeGh(scopes_error=GhNotAuthenticated("x")))
@@ -317,7 +733,7 @@ class CliTests(unittest.TestCase):
         code, out, err = run_cli(["coletar", "--tz", TZ, "--org", "nao-existe"], FakeGh())
         self.assertEqual(code, 1)
 
-    def test_cli_writes_dados_and_avatars(self):
+    def test_cli_writes_dados_and_avatars_without_leaks(self):
         with tempfile.TemporaryDirectory() as tmp:
             urls = []
 
@@ -328,15 +744,22 @@ class CliTests(unittest.TestCase):
             code, out, err = run_cli(["coletar", "--tz", TZ, "--org", "acme", "--saida", tmp], FakeGh(), fetch)
             self.assertEqual(code, 0, out + err)
             with open(os.path.join(tmp, "dados.json"), encoding="utf-8") as fh:
-                d = json.load(fh)
+                raw = fh.read()
+            d = json.loads(raw)
             self.assertEqual(d["totals"]["prs_opened"], 150)
-            self.assertNotIn("segredo", json.dumps(d))
             self.assertTrue(os.path.exists(os.path.join(tmp, "avatar-org.png")))
             self.assertTrue(os.path.exists(os.path.join(tmp, "avatar-pessoa.png")))
             self.assertEqual(len(urls), 2)
             self.assertTrue(all(u.endswith("&s=256") for u in urls))
             self.assertIn(os.path.join(tmp, "dados.json"), out)
-            self.assertNotIn("segredo", out + err)
+            for bad in SECRETS:
+                self.assertNotIn(bad, raw)
+                self.assertNotIn(bad, out)
+                self.assertNotIn(bad, err)
+            for name in os.listdir(tmp):
+                with open(os.path.join(tmp, name), "rb") as fh:
+                    blob = fh.read()
+                self.assertNotIn(b"segredo", blob, name)
 
     def test_cli_sem_org_skips_org_avatar(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -407,7 +830,6 @@ class CliTests(unittest.TestCase):
     def test_cli_listing_header_and_no_orgs(self):
         code, out, err = run_cli(["coletar", "--tz", TZ], FakeGh())
         self.assertIn("Suas orgs em 2026:", out)
-        self.assertNotIn("Orgs com contribuições", out)
 
         class Empty(FakeGh):
             def graphql_partial(self, query, variables):
@@ -435,12 +857,6 @@ class CliTests(unittest.TestCase):
         code, out, err = run_cli(["coletar", "--tz", TZ, "--org", "nao-existe"], FakeGh())
         self.assertNotIn("SSO", err)
 
-    def test_cli_gh_too_old_message(self):
-        gh = FakeGh(rest_error=GhTooOld())
-        code, out, err = run_cli(["coletar", "--tz", TZ, "--org", "acme"], gh)
-        self.assertEqual(code, 1)
-        self.assertIn("atualize o gh (≥ 2.48)", err)
-
     def test_default_tz_utc_without_tzdata(self):
         import aggregate
         orig = aggregate.ZoneInfo
@@ -453,13 +869,13 @@ class CliTests(unittest.TestCase):
             self.assertIs(aggregate.get_zone("UTC"), timezone.utc)
             with self.assertRaises(ValueError):
                 aggregate.get_zone("America/Sao_Paulo")
-            # clock e collect funcionam com UTC mesmo sem tzdata
             self.assertEqual(aggregate.clock(["2026-03-01T15:00:00Z"], "UTC")["peak_hour"], 15)
-            d = collect.collect(FakeGh(), "acme", 2026, "UTC",
-                                datetime(2026, 12, 14, 10, 0, tzinfo=timezone.utc))
+            d, _ = run_collect(FakeGh(), tz="UTC", now=datetime(2026, 12, 14, 10, 0, tzinfo=timezone.utc))
             self.assertEqual(d["tz"], "UTC")
-            code, out, err = run_cli(["coletar", "--tz", "UTC", "--org", "acme", "--saida",
-                                      tempfile.mkdtemp()], FakeGh())
+            days = {x["date"]: x["count"] for x in d["calendar"]["days"]}
+            self.assertEqual(days["2026-03-11"], 1)  # 23:30 -03:00 = 02:30 UTC do dia seguinte
+            with tempfile.TemporaryDirectory() as tmp:
+                code, out, err = run_cli(["coletar", "--tz", "UTC", "--org", "acme", "--saida", tmp], FakeGh())
             self.assertEqual(code, 0, out + err)
         finally:
             aggregate.ZoneInfo = orig

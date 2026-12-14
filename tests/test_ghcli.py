@@ -170,31 +170,7 @@ class GraphqlPartialTests(unittest.TestCase):
             Gh(fake(1, json.dumps(SAML))).graphql("q", {})
 
 
-class RestTests(unittest.TestCase):
-    def test_rest_paginated_flattens(self):
-        r = fake(0, '[[{"a":1}],[{"a":2}]]')
-        self.assertEqual(Gh(r).rest_paginated("/x"), [{"a": 1}, {"a": 2}])
-        self.assertEqual(r.calls[0], ["gh", "api", "--paginate", "--slurp", "/x"])
-
-    def test_rest_paginated_saml_raises_sso_required(self):
-        err = (
-            "gh: Resource protected by organization SAML enforcement. "
-            "You must grant your OAuth token access to this organization. (HTTP 403)"
-        )
-        with self.assertRaises(SsoRequired):
-            Gh(fake(1, "", err)).rest_paginated("/x")
-
-    def test_rest_paginated_saml_in_stdout_raises_sso_required(self):
-        out = '{"message":"Resource protected by organization SAML enforcement."}'
-        with self.assertRaises(SsoRequired):
-            Gh(fake(1, out, "gh: HTTP 403")).rest_paginated("/x")
-
-    def test_rest_paginated_old_gh_without_slurp(self):
-        with self.assertRaises(ghcli.GhTooOld) as ctx:
-            Gh(fake(1, "", "unknown flag: --slurp\nUsage: gh api")).rest_paginated("/x")
-        self.assertIn("atualize o gh (≥ 2.48)", str(ctx.exception))
-        self.assertIsInstance(ctx.exception, ghcli.GhError)
-
+class RunnerTests(unittest.TestCase):
     def test_default_runner_forces_utf8(self):
         import subprocess
         from unittest import mock
@@ -206,9 +182,82 @@ class RestTests(unittest.TestCase):
         self.assertEqual(kwargs.get("errors"), "replace")
         self.assertNotIn("text", kwargs)
 
-    def test_rest_paginated_error(self):
+
+class RestGetTests(unittest.TestCase):
+    def test_rest_get_builds_get_with_fields_and_parses(self):
+        r = fake(0, json.dumps({"total_count": 2, "items": []}))
+        data = Gh(r).rest_get("search/commits", {"q": "author:x org:y", "per_page": 100, "page": 2})
+        self.assertEqual(data["total_count"], 2)
+        self.assertEqual(r.calls[0], ["gh", "api", "-X", "GET", "search/commits",
+                                      "-f", "q=author:x org:y", "-f", "per_page=100", "-f", "page=2"])
+
+    def test_rest_get_saml_raises_sso_required(self):
+        with self.assertRaises(SsoRequired):
+            Gh(fake(1, '{"message":"Resource protected by organization SAML enforcement."}',
+                    "gh: HTTP 403")).rest_get("search/commits", {})
+
+    def test_rest_get_secondary_rate_limit(self):
+        out = '{"message":"You have exceeded a secondary rate limit. Please wait a few minutes"}'
+        with self.assertRaises(ghcli.RateLimited) as ctx:
+            Gh(fake(1, out, "gh: You have exceeded a secondary rate limit. (HTTP 403)")).rest_get("search/commits", {})
+        self.assertIsInstance(ctx.exception, ghcli.GhError)
+        self.assertEqual(str(ctx.exception), "limite de busca do GitHub atingido; tente de novo em alguns minutos")
+
+    def test_rest_get_http_429_and_abuse_are_rate_limit(self):
+        for err in ("gh: HTTP 429", "gh: You have triggered an abuse detection mechanism (HTTP 403)",
+                    "gh: API rate limit exceeded (HTTP 403)"):
+            with self.assertRaises(ghcli.RateLimited):
+                Gh(fake(1, "", err)).rest_get("search/commits", {})
+
+    def test_rest_get_plain_403_is_not_rate_limit(self):
+        out = '{"message":"Although you appear to have the correct authorization credentials, the organization has an IP allow list enabled"}'
+        with self.assertRaises(ghcli.GhError) as ctx:
+            Gh(fake(1, out, "gh: HTTP 403")).rest_get("search/commits", {})
+        self.assertNotIsInstance(ctx.exception, ghcli.RateLimited)
+
+    def test_rest_get_other_error(self):
+        with self.assertRaises(ghcli.GhError) as ctx:
+            Gh(fake(1, "", "gh: HTTP 500")).rest_get("search/commits", {})
+        self.assertNotIsInstance(ctx.exception, ghcli.RateLimited)
+
+    def test_rest_get_invalid_json(self):
         with self.assertRaises(ghcli.GhError):
-            Gh(fake(1, "", "HTTP 404")).rest_paginated("/x")
+            Gh(fake(0, "nao-json")).rest_get("search/commits", {})
+
+    def test_rest_get_not_authenticated(self):
+        with self.assertRaises(GhNotAuthenticated):
+            Gh(fake(1, "", "gh: HTTP 401 Bad credentials")).rest_get("search/commits", {})
+
+
+class GraphqlRateLimitTests(unittest.TestCase):
+    def test_graphql_secondary_rate_limit_without_json(self):
+        with self.assertRaises(ghcli.RateLimited):
+            Gh(fake(1, "", "gh: You have exceeded a secondary rate limit (HTTP 403)")).graphql("q", {})
+
+    def test_graphql_rate_limited_error_type(self):
+        out = json.dumps({"errors": [{"type": "RATE_LIMITED", "message": "API rate limit exceeded for user"}]})
+        with self.assertRaises(ghcli.RateLimited):
+            Gh(fake(0, out)).graphql("q", {})
+
+    def test_graphql_rate_limit_json_body(self):
+        out = json.dumps({"message": "You have exceeded a secondary rate limit."})
+        with self.assertRaises(ghcli.RateLimited):
+            Gh(fake(1, out, "gh: HTTP 403")).graphql("q", {})
+        with self.assertRaises(ghcli.RateLimited):
+            Gh(fake(1, out, "gh: HTTP 403")).graphql_partial("q", {})
+
+    def test_graphql_plain_403_is_not_rate_limit(self):
+        with self.assertRaises(ghcli.GhError) as ctx:
+            Gh(fake(1, "", "gh: HTTP 403")).graphql("q", {})
+        self.assertNotIsInstance(ctx.exception, ghcli.RateLimited)
+
+    def test_partial_rate_limit_without_json(self):
+        with self.assertRaises(ghcli.RateLimited):
+            Gh(fake(1, "", "gh: secondary rate limit (HTTP 403)")).graphql_partial("q", {})
+
+    def test_no_dead_slurp_code(self):
+        self.assertFalse(hasattr(Gh, "rest_paginated"))
+        self.assertFalse(hasattr(ghcli, "GhTooOld"))
 
 
 if __name__ == "__main__":

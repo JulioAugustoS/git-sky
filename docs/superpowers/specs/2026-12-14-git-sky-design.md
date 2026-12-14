@@ -72,26 +72,28 @@ Inspiração direta: a skill `claude-wrapped` (MIT, @leolegends / @feBittar) —
 
 ### Fonte
 
-Query principal: `viewer { contributionsCollection(organizationID, from, to) }` — validada em 2026-12-14 com o `gh` de Julio: retorna totais filtrados por org e calendário diário; `restrictedContributionsCount` vem 0 com filtro de org.
+**Desde a v0.2.0: API de busca do GitHub.** A v0.1.0 usava `viewer { contributionsCollection(organizationID, from, to) }`, validada em 2026-12-14 numa org pequena. No caso real (org de trabalho, repos privados) ela não serve: contribuições em repos privados da org viram `restrictedContributionsCount`, sem org, e somem do filtro por organização (15 PRs, 2 reviews e 353 commits no `contributionsCollection` contra ~2.000 PRs, 223 PRs revisados e ~3.000 commits na busca, com o mesmo token e permissão ADMIN nos repos). O problema era a fonte, não a permissão.
 
-Campos v1 (todos agregados):
+Fatiamento: a janela (`aggregate.window`) é dividida em meses civis; a busca devolve no máximo 1.000 resultados por consulta, então uma fatia acima disso é dividida ao meio (por dias) até caber. Um único dia acima de 1.000 fica com os 1.000 que a busca dá e entra em `limits`.
 
 | Métrica | Origem |
 |---|---|
-| commits | `totalCommitContributions` |
-| PRs abertos | `totalPullRequestContributions` |
-| PRs mergeados | `pullRequestContributions` (paginar, contar `merged`) |
-| reviews | `totalPullRequestReviewContributions` |
-| issues | `totalIssueContributions` |
-| repos com commits | `totalRepositoriesWithContributedCommits` (só o número) |
-| calendário, dias ativos, maior sequência, maior dia | `contributionCalendar` (dias filtrados pela org) |
-| linhas +/− | soma de `additions`/`deletions` dos PRs da pessoa na org (paginar) |
-| linguagens (%) | ponderar `primaryLanguage` dos repos pelos commits da pessoa em cada um; só o nome da linguagem sai |
-| primeiro commit do ano | data da primeira contribuição de commit (só a data) |
-| horário de pico / turno | `gh api` no histórico de commits por repo filtrado por autor (`author: {id}`), só `committedDate`, convertido para o fuso da pessoa |
+| PRs abertos, mergeados, taxa, linhas +/− | GraphQL `search(type:ISSUE)` com `author:@me org:<ORG> type:pr created:A..B` (`merged`, `additions`, `deletions`) |
+| PRs revisados / reviews | `reviewed-by:@me -author:@me org:<ORG> type:pr created:A..B` (sem `-author:@me` a busca também devolve PRs da própria pessoa); PRs distintos por id; reviews = soma de `reviews(author:<login>).totalCount` |
+| issues | `author:@me org:<ORG> type:issue created:A..B` |
+| commits | REST `search/commits` com `author:<login> org:<ORG> author-date:A..B`, até 10 páginas por fatia, dedupe por `sha` |
+| repos | distintos entre commits ∪ PRs (só o número) |
+| linguagens (%) | `primaryLanguage` dos repos dos commits (dos PRs ou via `nodes(ids:)` em lotes de 100), ponderado por commits; só o nome da linguagem sai |
+| primeiro commit do ano | menor data de autor dos commits, no fuso da pessoa |
+| horário de pico / turno | datas de autor dos commits da busca, convertidas para o fuso |
+| calendário, dias ativos, maior sequência, maior dia | por dia local: commits + PRs abertos + issues abertas (reviews não têm data confiável) |
+| listagem de orgs | por org: `issueCount` de PRs autorados (uma query GraphQL com aliases) + `total_count` de commits (REST) |
+
+Busca REST: limite de 30 req/min. As chamadas são espaçadas (≥ 2,1 s). Limite atingido (texto "rate limit"/"abuse", HTTP 429 ou erro GraphQL `RATE_LIMITED`; um 403 sem esse texto não conta), no REST ou no GraphQL, espera 60/120/180 s (até 3 vezes) e depois falha com "limite de busca do GitHub atingido; tente de novo em alguns minutos". Página com `incomplete_results` é pedida de novo (até 2 vezes); se continuar incompleta, entra em `limits`. Os qualificadores de data da busca não têm fuso: as consultas da coleta pedem 1 dia a mais em cada ponta da janela (from−1 .. to+1, nunca além de amanhã; a primeira e a última fatia é que crescem, sem sobreposição) e commits, PRs, PRs revisados (pela data de criação do PR) e issues com data local fora de [from, to] no `--tz` são descartados antes de totais, calendário, primeiro commit e relógio. Erros transitórios da busca (HTTP 5xx/timeout, comuns em páginas pesadas) são tentados de novo até 3 vezes; no GraphQL, a página cai à metade a cada falha (100 → 50 → 25).
 
 Limites conhecidos, ditos com honestidade no cartão/README:
-- Commits contam só o que chegou na branch padrão; squash merge = 1 commit.
+- Commits vêm da busca do GitHub, que indexa só a branch padrão de cada repo; squash merge = 1 commit.
+- O calendário soma commits, PRs e issues (reviews não têm data) e pode não bater com o gráfico verde do perfil, que esconde contribuições privadas restritas.
 - Linguagens são do repo, não do código escrito pela pessoa — rótulo "linguagens dos repos onde você mais commitou".
 - Se a org exige SAML SSO e o token não está autorizado, os dados vêm zerados/restritos → detectar e orientar.
 
