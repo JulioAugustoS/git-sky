@@ -1,0 +1,13 @@
+{
+  "name": "git-sky",
+  "description": "Retrospectiva do seu ano no GitHub, por organização, em stories e carrossel para LinkedIn. Tudo roda na sua máquina.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Julio Sousa",
+    "url": "https://github.com/JulioAugustoS"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/JulioAugustoS/git-sky",
+  "repository": "https://github.com/JulioAugustoS/git-sky",
+  "keywords": ["github", "retrospectiva", "stories", "linkedin"]
+}

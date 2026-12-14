@@ -1,0 +1,130 @@
+from __future__ import annotations
+
+import json
+import unittest
+
+try:
+    import _path  # noqa: F401
+except ImportError:  # executed as `python -m unittest tests.test_ghcli`
+    from tests import _path  # noqa: F401
+
+import ghcli
+from ghcli import (
+    Gh,
+    GhNotAuthenticated,
+    GhNotInstalled,
+    MissingScope,
+    SsoRequired,
+)
+
+
+def fake(rc: int = 0, out: str = "", err: str = ""):
+    calls = []
+
+    def runner(args):
+        calls.append(args)
+        return rc, out, err
+
+    runner.calls = calls
+    return runner
+
+
+AUTH_ADMIN = (
+    "github.com\n"
+    "  ✓ Logged in to github.com account x (keyring)\n"
+    "  - Token scopes: 'admin:org', 'repo'\n"
+)
+AUTH_REPO = (
+    "github.com\n"
+    "  ✓ Logged in to github.com account x (keyring)\n"
+    "  - Token scopes: 'repo'\n"
+)
+
+
+class CheckAuthTests(unittest.TestCase):
+    def test_check_auth_ok_with_admin_org(self):
+        scopes = Gh(fake(0, "", AUTH_ADMIN)).check_auth()
+        self.assertIn("admin:org", scopes)
+        self.assertIn("repo", scopes)
+
+    def test_check_auth_ok_with_read_org_on_stdout(self):
+        out = "  - Token scopes: 'read:org', 'repo'\n"
+        self.assertIn("read:org", Gh(fake(0, out, "")).check_auth())
+
+    def test_check_auth_missing_read_org(self):
+        with self.assertRaises(MissingScope) as cm:
+            Gh(fake(0, "", AUTH_REPO)).check_auth()
+        self.assertEqual(cm.exception.scope, "read:org")
+
+    def test_check_auth_not_logged(self):
+        err = "You are not logged into any GitHub hosts. To log in, run: gh auth login\n"
+        with self.assertRaises(GhNotAuthenticated):
+            Gh(fake(1, "", err)).check_auth()
+
+    def test_gh_not_installed(self):
+        def runner(args):
+            raise FileNotFoundError("gh")
+
+        with self.assertRaises(GhNotInstalled):
+            Gh(runner).check_auth()
+
+
+SAML = {
+    "data": {"viewer": {"login": "x"}, "organization": None},
+    "errors": [
+        {
+            "type": "FORBIDDEN",
+            "message": "Resource protected by organization SAML enforcement. "
+            "You must grant your OAuth token access to this organization.",
+        }
+    ],
+}
+
+
+class GraphqlTests(unittest.TestCase):
+    def test_graphql_saml_error(self):
+        # gh exits 1 when the payload has errors; stdout still has the JSON.
+        with self.assertRaises(SsoRequired):
+            Gh(fake(1, json.dumps(SAML), "")).graphql("query{}", {})
+
+    def test_graphql_returns_data(self):
+        out = json.dumps({"data": {"viewer": {"login": "x"}}})
+        self.assertEqual(
+            Gh(fake(0, out)).graphql("query{}", {}), {"viewer": {"login": "x"}}
+        )
+
+    def test_graphql_other_errors_raise_gherror(self):
+        out = json.dumps({"errors": [{"message": "boom"}]})
+        with self.assertRaises(ghcli.GhError) as cm:
+            Gh(fake(1, out)).graphql("query{}", {})
+        self.assertNotIsInstance(cm.exception, SsoRequired)
+
+    def test_graphql_nonjson_failure_raises_gherror(self):
+        with self.assertRaises(ghcli.GhError):
+            Gh(fake(1, "", "network down")).graphql("query{}", {})
+
+    def test_graphql_variable_flags(self):
+        r = fake(0, json.dumps({"data": {}}))
+        Gh(r).graphql("q", {"n": 5, "b": True, "s": "x"})
+        args = r.calls[0]
+        self.assertEqual(args[:3], ["gh", "api", "graphql"])
+        self.assertIn("query=q", args)
+        # int/bool via -F, strings via -f
+        self.assertEqual(args[args.index("n=5") - 1], "-F")
+        self.assertEqual(args[args.index("b=true") - 1], "-F")
+        self.assertEqual(args[args.index("s=x") - 1], "-f")
+
+
+class RestTests(unittest.TestCase):
+    def test_rest_paginated_flattens(self):
+        r = fake(0, '[[{"a":1}],[{"a":2}]]')
+        self.assertEqual(Gh(r).rest_paginated("/x"), [{"a": 1}, {"a": 2}])
+        self.assertEqual(r.calls[0], ["gh", "api", "--paginate", "--slurp", "/x"])
+
+    def test_rest_paginated_error(self):
+        with self.assertRaises(ghcli.GhError):
+            Gh(fake(1, "", "HTTP 404")).rest_paginated("/x")
+
+
+if __name__ == "__main__":
+    unittest.main()
