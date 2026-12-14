@@ -1,0 +1,174 @@
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@300;500&family=Archivo:wght@400;900&family=Syne:wght@500;800&display=swap" rel="stylesheet">
+<style>
+  .dir { margin: 28px 0 8px; }
+  .row { display:flex; gap:18px; flex-wrap:wrap; justify-content:center; padding:18px 0; }
+  .story { width:216px; height:384px; border-radius:16px; overflow:hidden; position:relative; flex:none; box-shadow:0 10px 30px rgba(0,0,0,.35); }
+  .story .bar { position:absolute; top:10px; left:10px; right:10px; display:flex; gap:3px; z-index:3; }
+  .story .bar i { flex:1; height:2px; border-radius:2px; background:rgba(255,255,255,.25); }
+  .story .bar i.on { background:rgba(255,255,255,.9); }
+  .cal { display:grid; grid-template-columns:repeat(26, 1fr); gap:2px; }
+  .cal b { aspect-ratio:1; display:block; }
+
+  /* A — Observatório */
+  .A { background: radial-gradient(120% 80% at 70% 0%, #1a1c3a 0%, #07081a 45%, #020208 100%); color:#ece4cc; font-family:'JetBrains Mono', monospace; }
+  .A::before { content:''; position:absolute; inset:0; background-image:
+      radial-gradient(1px 1px at 20% 30%, #fff8 50%, transparent 51%),
+      radial-gradient(1px 1px at 70% 60%, #fff6 50%, transparent 51%),
+      radial-gradient(1.5px 1.5px at 40% 80%, #fffa 50%, transparent 51%),
+      radial-gradient(1px 1px at 85% 15%, #fff7 50%, transparent 51%),
+      radial-gradient(1px 1px at 10% 70%, #fff5 50%, transparent 51%),
+      radial-gradient(1px 1px at 55% 40%, #fff4 50%, transparent 51%); }
+  .A .lbl { position:absolute; left:18px; font-size:7px; letter-spacing:.25em; text-transform:uppercase; opacity:.6; }
+  .A .big { position:absolute; left:16px; right:16px; font-family:'Instrument Serif', serif; font-style:italic; line-height:.9; }
+  .A .orbit { position:absolute; border:1px solid #ece4cc30; border-radius:50%; }
+  .A .cal b { border-radius:50%; background:#ece4cc; }
+
+  /* B — Editorial */
+  .B { background:#f1eee6; color:#111; font-family:'Archivo', sans-serif; }
+  .B .story-bar i { background:#1113; }
+  .B .lbl { position:absolute; left:14px; font-size:7px; letter-spacing:.12em; text-transform:uppercase; font-weight:400; }
+  .B .big { position:absolute; font-weight:900; line-height:.8; letter-spacing:-.06em; }
+  .B .rule { position:absolute; left:14px; right:14px; height:1px; background:#111; }
+  .B .cal b { background:#111; }
+
+  /* C — Holográfico */
+  .C { background:#07070b; color:#fff; font-family:'Syne', sans-serif; }
+  .C .blob { position:absolute; border-radius:50%; filter:blur(28px); opacity:.85; animation: drift 9s ease-in-out infinite alternate; }
+  @keyframes drift { to { transform: translate(18px,-22px) scale(1.15); } }
+  .C .glass { position:absolute; left:14px; right:14px; border-radius:14px; background:rgba(255,255,255,.06); border:1px solid rgba(255,255,255,.18); backdrop-filter: blur(10px); }
+  .C .lbl { position:absolute; left:18px; font-size:7px; letter-spacing:.2em; text-transform:uppercase; opacity:.75; font-weight:500; }
+  .C .big { position:absolute; left:16px; font-weight:800; line-height:.85; letter-spacing:-.04em;
+     background: linear-gradient(100deg,#fff 0%,#c9f0ff 25%,#ffd1f7 50%,#fff6c9 75%,#fff 100%); background-size:200% 100%;
+     -webkit-background-clip:text; background-clip:text; color:transparent; animation: sheen 4s linear infinite; }
+  @keyframes sheen { to { background-position: -200% 0; } }
+  .C .cal b { border-radius:2px; }
+  .note { text-align:center; font-size:12px; opacity:.6; margin-top:6px; }
+</style>
+
+<h2>Qual direção visual tem mais cara de "outro mundo"?</h2>
+<p class="subtitle">3 cartões de cada direção: abertura · número grande (commits) · presença (calendário). Números fictícios. Clique pra escolher; dá pra misturar ("tipografia do B com fundo do A") no terminal.</p>
+
+<div class="options">
+
+  <div class="option" data-choice="a" onclick="toggleSelect(this)">
+    <div class="letter">A</div>
+    <div class="content">
+      <h3>Observatório</h3>
+      <p>Seu ano como um céu. Commits viram estrelas, calendário vira constelação. Serif itálico gigante + mono minúsculo. Silencioso, caro, contemplativo.</p>
+      <div class="row">
+        <div class="story A">
+          <div class="bar"><i class="on"></i><i></i><i></i><i></i><i></i></div>
+          <div class="orbit" style="width:260px;height:260px;left:-30px;top:60px"></div>
+          <div class="orbit" style="width:180px;height:180px;left:10px;top:100px"></div>
+          <div class="lbl" style="top:40px">Observação nº 2026</div>
+          <div class="big" style="top:230px;font-size:44px">O ano<br>em órbita</div>
+          <div class="lbl" style="top:340px">◐ acme-org · @voce</div>
+        </div>
+        <div class="story A">
+          <div class="bar"><i class="on"></i><i class="on"></i><i></i><i></i><i></i></div>
+          <div class="lbl" style="top:60px">Commits registrados</div>
+          <div class="big" style="top:110px;font-size:92px">1.284</div>
+          <div class="big" style="top:215px;font-size:20px;opacity:.8">estrelas novas no<br>céu da acme-org.</div>
+          <div class="lbl" style="top:330px">≈ 3,5 por dia · magnitude 7</div>
+        </div>
+        <div class="story A">
+          <div class="bar"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i></div>
+          <div class="lbl" style="top:40px">Mapa celeste · 2026</div>
+          <div class="cal calA" style="position:absolute;left:16px;right:16px;top:90px"></div>
+          <div class="big" style="top:240px;font-size:56px">212</div>
+          <div class="lbl" style="top:305px">noites de céu aberto</div>
+          <div class="lbl" style="top:322px">maior sequência · 23</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="option" data-choice="b" onclick="toggleSelect(this)">
+    <div class="letter">B</div>
+    <div class="content">
+      <h3>Relatório anual</h3>
+      <p>Pôster suíço / relatório de banco de investimento. Papel, tinta preta, um laranja-sinal. Números tão grandes que vazam da tela. Seco, confiante, muito "print-worthy".</p>
+      <div class="row">
+        <div class="story B">
+          <div class="bar"><i style="background:#111"></i><i style="background:#1113"></i><i style="background:#1113"></i><i style="background:#1113"></i><i style="background:#1113"></i></div>
+          <div class="lbl" style="top:30px">Relatório anual — 01/13</div>
+          <div class="rule" style="top:44px"></div>
+          <div class="big" style="left:-8px;top:120px;font-size:150px">20</div>
+          <div class="big" style="left:-8px;top:230px;font-size:150px;color:#ff4d00">26</div>
+          <div class="lbl" style="top:358px">acme-org &nbsp;/&nbsp; @voce</div>
+        </div>
+        <div class="story B">
+          <div class="bar"><i style="background:#111"></i><i style="background:#111"></i><i style="background:#1113"></i><i style="background:#1113"></i><i style="background:#1113"></i></div>
+          <div class="lbl" style="top:30px">Commits — 04/13</div>
+          <div class="rule" style="top:44px"></div>
+          <div class="big" style="left:10px;top:90px;font-size:118px;writing-mode:vertical-rl;transform:rotate(180deg);">1284</div>
+          <div class="lbl" style="top:300px;left:110px;width:90px;line-height:1.5;text-transform:none;font-size:9px">Mais que 94% dos seus dias úteis tiveram pelo menos um.</div>
+          <div style="position:absolute;right:14px;top:60px;width:22px;height:22px;border-radius:50%;background:#ff4d00"></div>
+        </div>
+        <div class="story B">
+          <div class="bar"><i style="background:#111"></i><i style="background:#111"></i><i style="background:#111"></i><i style="background:#1113"></i><i style="background:#1113"></i></div>
+          <div class="lbl" style="top:30px">Presença — 03/13</div>
+          <div class="rule" style="top:44px"></div>
+          <div class="cal calB" style="position:absolute;left:14px;right:14px;top:64px"></div>
+          <div class="big" style="left:12px;top:200px;font-size:96px">212</div>
+          <div class="lbl" style="top:290px">dias ativos</div>
+          <div class="rule" style="top:310px"></div>
+          <div class="lbl" style="top:320px">maior sequência &nbsp;<b style="color:#ff4d00">23 dias</b></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="option" data-choice="c" onclick="toggleSelect(this)">
+    <div class="letter">C</div>
+    <div class="content">
+      <h3>Holográfico</h3>
+      <p>Luz líquida e vidro. Blobs iridescentes se movendo, números com brilho cromado que corre, cartões de vidro fosco. Mais "app do futuro", mais energia, mais chamativo no feed.</p>
+      <div class="row">
+        <div class="story C">
+          <div class="bar"><i class="on"></i><i></i><i></i><i></i><i></i></div>
+          <div class="blob" style="width:180px;height:180px;background:#6a5cff;left:-40px;top:40px"></div>
+          <div class="blob" style="width:160px;height:160px;background:#ff5cc8;right:-50px;top:160px;animation-delay:-3s"></div>
+          <div class="blob" style="width:140px;height:140px;background:#3ce0c8;left:20px;bottom:-30px;animation-delay:-5s"></div>
+          <div class="lbl" style="top:40px">Seu 2026 em</div>
+          <div class="big" style="top:150px;font-size:58px">acme<br>-org</div>
+          <div class="lbl" style="top:340px">@voce</div>
+        </div>
+        <div class="story C">
+          <div class="bar"><i class="on"></i><i class="on"></i><i></i><i></i><i></i></div>
+          <div class="blob" style="width:220px;height:220px;background:#ff8a3c;left:-60px;top:120px"></div>
+          <div class="blob" style="width:160px;height:160px;background:#6a5cff;right:-40px;top:20px;animation-delay:-4s"></div>
+          <div class="glass" style="top:90px;height:200px"></div>
+          <div class="lbl" style="top:110px">Commits</div>
+          <div class="big" style="top:140px;font-size:78px">1.284</div>
+          <div class="lbl" style="top:250px;text-transform:none;font-size:9px;letter-spacing:.02em">≈ 3,5 por dia, todo dia.</div>
+        </div>
+        <div class="story C">
+          <div class="bar"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i></div>
+          <div class="blob" style="width:200px;height:200px;background:#3ce0c8;right:-60px;top:200px"></div>
+          <div class="blob" style="width:150px;height:150px;background:#ff5cc8;left:-50px;top:30px;animation-delay:-2s"></div>
+          <div class="lbl" style="top:40px">Presença</div>
+          <div class="glass" style="top:70px;height:120px"></div>
+          <div class="cal calC" style="position:absolute;left:24px;right:24px;top:84px"></div>
+          <div class="big" style="top:215px;font-size:72px">212</div>
+          <div class="lbl" style="top:300px">dias ativos · sequência 23</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+<p class="note">Os cartões reais teriam 1080×1920, animação de entrada por cartão, e o fundo animado vira imagem parada no PNG.</p>
+
+<script>
+(function(){
+  let s = 7; const r = () => (s = (s*9301+49297)%233280)/233280;
+  const fill = (sel, fn) => document.querySelectorAll(sel).forEach(el => {
+    s = 7; for (let i=0;i<26*7;i++){ const b=document.createElement('b'); const v=r(); fn(b,v); el.appendChild(b);} });
+  fill('.calA', (b,v)=>{ b.style.opacity = v<.35?0.08:(.3+v*.7); b.style.transform=`scale(${v<.35?.4:.35+v*.6})`; });
+  fill('.calB', (b,v)=>{ b.style.background = v<.35?'#11111115':(v>.93?'#ff4d00':'#111'); b.style.opacity = v<.35?1:(.35+v*.65); });
+  const hues=['#6a5cff','#ff5cc8','#3ce0c8','#ffd36a'];
+  fill('.calC', (b,v)=>{ b.style.background = v<.35?'rgba(255,255,255,.08)':hues[Math.floor(v*97)%4]; b.style.boxShadow = v>.8?'0 0 6px '+hues[Math.floor(v*97)%4]:'none'; });
+})();
+</script>

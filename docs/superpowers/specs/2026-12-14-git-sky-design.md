@@ -1,0 +1,166 @@
+# git-sky — design
+
+Data: 2026-12-14 · Autor: Julio (@JulioAugustoS) · Status: rascunho para aprovação
+
+## 1. Intenção
+
+Plugin aberto do Claude Code que monta a retrospectiva do ano de uma pessoa no GitHub, **limitada a uma organização que ela escolhe**, em formato de stories (9:16). Resultado: um HTML de stories navegável + PNGs 1080×1920 prontos para postar.
+
+Por quê: dar a qualquer dev um "fim de ano" bonito e compartilhável do trabalho numa org, sem expor nada confidencial da empresa. Público: qualquer pessoa com GitHub e `gh` instalado; não amarrado à Starbem.
+
+Inspiração direta: a skill `claude-wrapped` (MIT, @leolegends / @feBittar) — mesma arquitetura (script coleta → `dados.json` → nota do Claude → HTML de stories com exportação PNG no navegador). O git-sky é um projeto novo; reaproveita a técnica de exportação com crédito no README.
+
+## 2. Objetivos
+
+- Um comando (`/git-sky`) gera a retrospectiva do ano para a org escolhida.
+- Usa só a credencial da própria pessoa (`gh` já autenticado). Nenhum token novo, nenhum servidor.
+- Visual "Observatório": neutro, sofisticado, fora da curva (ver §6).
+- Saída: HTML de stories + PNG 1080×1920 por cartão (no navegador) + pôster resumo.
+- Saída LinkedIn (§16): carrossel em PDF 4:5 (1080×1350 por página) + pôster resumo 4:5 avulso em PNG.
+- Distribuível por marketplace de plugin do Claude Code.
+
+## 3. Não-objetivos
+
+- Vídeo/MP4 (descartado; só imagens).
+- Retrospectiva de usuário pessoal sem org, ou de várias orgs juntas (v1 = uma org por execução).
+- Hospedagem, upload, compartilhamento automático.
+- Comparação com colegas, rankings, leaderboards.
+
+## 4. Anti-objetivos (falha mesmo que funcione)
+
+- **Vazar dado confidencial da empresa** em imagem pública: nome de repo, título de PR/commit/issue, nome de colega, trecho de código, nome de branch. Só números agregados.
+- Números errados ou inflados que a pessoa não consiga conferir.
+- Parecer produto oficial do GitHub (ou "Wrapped" do Spotify).
+- Exigir instalação pesada (Node, Chrome headless, dependências pip).
+
+## 5. Restrições
+
+- **Runtime:** Python ≥ 3.9 só com biblioteca padrão + `gh` CLI autenticado. Zero `pip install`.
+- **Dados:** somente via `gh api graphql` / `gh api` com o token da pessoa. Somente o `viewer` (a própria pessoa).
+- **Offline no HTML:** fontes embutidas (base64 ou arquivos locais), nenhum request externo ao abrir.
+- **Nada sai da máquina.** O script só grava na pasta de saída (padrão `~/git-sky/`).
+- **Marca:** sem logo/Octocat do GitHub; nome "GitHub" só descritivo. Disclaimer: "Projeto não oficial, sem vínculo com o GitHub, Inc." + crédito "feito por @JulioAugustoS" no último cartão e no README.
+- **Licença:** MIT. Fontes sob SIL OFL (incluir `OFL.txt`).
+
+## 6. Abordagens consideradas
+
+| | Abordagem | Trade-off | Decisão |
+|---|---|---|---|
+| 1 | **Python stdlib + `gh` subprocess + template HTML único**, PNG no navegador (`foreignObject` → canvas) | Instala fácil (gh + python3); arquitetura já provada no claude-wrapped; template HTML grande | **Escolhida** por Julio |
+| 2 | Script Node (npx) | Compartilha JS com template; exige Node e deps, pesa num plugin público | Descartada |
+| 3 | Claude monta tudo a cada execução, sem script | Caro em tokens, visual e números variam por pessoa | Descartada |
+| — | Vídeo via `/brag` ou HyperFrames/Remotion | `/brag` é para launch video de projeto e no Opus 5.5 vira `brag-slim` (render improvisado, sem contrato); vídeo exige Node/Chrome | Descartado — Julio optou por só imagens |
+
+## 7. O que foi decidido (por Julio)
+
+- Nome: **git-sky**.
+- Escopo: uma org do GitHub escolhida pela pessoa; dados só dela mesma via `gh`.
+- Saída: só imagens em formato stories (sem vídeo).
+- Público: aberto para qualquer pessoa.
+- Dados: **só números macro**. Exemplos dados por Julio: PRs abertos, PRs revisados, commits totais, nº de repos em que trabalhou.
+- Visual: direção **A · Observatório** (mockup aprovado): fundo de céu noturno (azul-índigo profundo → preto), estrelas finas, órbitas em linha fina, serif itálico gigante para números/títulos (Instrument Serif ou equivalente OFL), mono minúsculo espaçado para rótulos (JetBrains Mono), um tom marfim/ouro pálido (`#ece4cc`) como cor de texto. Calendário vira "mapa celeste" (pontos/estrelas com brilho proporcional à atividade). Metáfora: commits = estrelas, dias ativos = "noites de céu aberto".
+- Crédito final com @JulioAugustoS e disclaimer conservador.
+
+## 8. Propostas minhas aceitas por Julio na conversa
+
+- Nunca mostrar: nome de repo, título de PR/commit/issue, nome/login de colega, código, branch.
+- Nome e avatar da **org** aparecem por padrão (é o tema da retro); flag `--sem-org` esconde (vira "sua org").
+- Nota do Claude também segue a regra: só agregados do `dados.json`.
+- Evitar "Wrapped" no nome e na copy.
+
+## 9. Dados e cartões
+
+### Fonte
+
+Query principal: `viewer { contributionsCollection(organizationID, from, to) }` — validada em 2026-12-14 com o `gh` de Julio: retorna totais filtrados por org e calendário diário; `restrictedContributionsCount` vem 0 com filtro de org.
+
+Campos v1 (todos agregados):
+
+| Métrica | Origem |
+|---|---|
+| commits | `totalCommitContributions` |
+| PRs abertos | `totalPullRequestContributions` |
+| PRs mergeados | `pullRequestContributions` (paginar, contar `merged`) |
+| reviews | `totalPullRequestReviewContributions` |
+| issues | `totalIssueContributions` |
+| repos com commits | `totalRepositoriesWithContributedCommits` (só o número) |
+| calendário, dias ativos, maior sequência, maior dia | `contributionCalendar` (dias filtrados pela org) |
+| linhas +/− | soma de `additions`/`deletions` dos PRs da pessoa na org (paginar) |
+| linguagens (%) | ponderar `primaryLanguage` dos repos pelos commits da pessoa em cada um; só o nome da linguagem sai |
+| primeiro commit do ano | data da primeira contribuição de commit (só a data) |
+| horário de pico / turno | `gh api` no histórico de commits por repo filtrado por autor (`author: {id}`), só `committedDate`, convertido para o fuso da pessoa |
+
+Limites conhecidos, ditos com honestidade no cartão/README:
+- Commits contam só o que chegou na branch padrão; squash merge = 1 commit.
+- Linguagens são do repo, não do código escrito pela pessoa — rótulo "linguagens dos repos onde você mais commitou".
+- Se a org exige SAML SSO e o token não está autorizado, os dados vêm zerados/restritos → detectar e orientar.
+
+### Cartões (ordem)
+
+1. **Abertura** — "O ano em órbita", org + @pessoa (avatar da pessoa opcional).
+2. **Primeira luz** — data do primeiro commit do ano.
+3. **Mapa celeste** — calendário de pontos, dias ativos, maior sequência.
+4. **Jogo** — "quantos commits você acha que fez?" (input/escolha) → cartão seguinte revela.
+5. **Commits** — número grande + média por dia ativo.
+6. **PRs** — abertos, mergeados, taxa de merge, linhas +/−.
+7. **Reviews** — total de reviews feitas.
+8. **Repos** — "você deixou marcas em N repos" (só o número).
+9. **Linguagens** — top 3–5 em %.
+10. **Relógio** — turno e hora de pico.
+11. **Maior dia** — data + total de contribuições.
+12. **Personalidade** — 1 de N arquétipos derivados das proporções (ver §10).
+13. **Nota do Claude** — 3–5 frases, ≤ 400 caracteres.
+14. **Pôster resumo** — números principais + "Salvar pra story" + crédito/disclaimer.
+
+Cartões com dado vazio/zero são omitidos (ex.: 0 reviews → some o cartão de reviews).
+
+## 10. Personalidade (arquétipos)
+
+Derivada só de proporções agregadas (commits/PR, reviews/PR, turno, sequência, linhas/PR). Nomes no tema céu, ex.: "Estrela-guia" (muitas reviews), "Cometa" (picos curtos e intensos), "Coruja de constelação" (madrugada), "Órbita estável" (sequência longa), "Supernova" (PRs grandes), "Navegador" (muitos repos). Quantidade final e regras exatas ficam para o builder (§12), desde que sejam determinísticas e documentadas.
+
+## 11. Fluxo do comando
+
+1. `/git-sky` → skill confere `gh auth status` e escopo `read:org`; se faltar, sugere `gh auth refresh -s read:org` (não roda sozinho).
+2. Sem `--org`: lista as orgs da pessoa (com contagem de contribuições no ano) e pergunta qual.
+3. `python3 scripts/gitsky.py coletar --org <login> [--ano 2026] [--tz ...] [--saida ~/git-sky] [--sem-org]` → `dados.json`.
+4. Claude escreve `nota.txt` (voz de observador) e `legenda.txt` (voz da pessoa) — regras em §14; só agregados, sem citar repos/pessoas.
+5. `python3 scripts/gitsky.py montar --abrir` → `git-sky-<org>-<ano>.html` abre no navegador.
+6. Entrega: caminho, 3 números mais fortes, como navegar, como salvar PNG.
+
+Opções de CLI esperadas: `--org`, `--ano`, `--tz`, `--saida`, `--sem-org`, `--abrir`.
+
+## 12. Deixado para o builder
+
+- Estrutura exata de pastas do plugin (`.claude-plugin/plugin.json`, `marketplace.json`, `skills/git-sky/SKILL.md`, `scripts/`, `assets/`).
+- Paginação, retry e rate limit do GraphQL.
+- Regras exatas dos arquétipos e textos de cada cartão (PT-BR na v1; inglês é opcional).
+- Animações de entrada de cada cartão e fallback sem animação no PNG.
+- Testes: unitários das agregações (sequência, maior dia, linguagens, arquétipo) com fixtures JSON; nenhum teste deve chamar a API real.
+- Fontes específicas (desde que OFL e no espírito do mockup A).
+
+## 13. Decisões do builder check (calls do Claude, revisáveis)
+
+- **Navegadores do PNG:** alvo Chrome, Edge e Firefox, com a técnica `foreignObject` → canvas. No Safari, testar; se o canvas falhar, mostrar aviso "abra no Chrome/Edge para salvar as imagens" (mesmo comportamento do claude-wrapped). Não duplicar layout em canvas puro na v1.
+- **Conferência dos números:** nenhum nome de repo é gravado em disco (nem `dados.json`, nem arquivo auxiliar). A conferência é pelo próprio perfil do GitHub filtrado pela org (o gráfico de contribuições tem esse filtro); o README explica como.
+- **"PRs revisados":** métrica principal = PRs distintos revisados (deduplicar via `pullRequestReviewContributions`); total de reviews enviadas aparece como número secundário.
+- **Distribuição:** repo `JulioAugustoS/git-sky` como marketplace próprio (`/plugin marketplace add JulioAugustoS/git-sky`). Comando no formato que o Claude Code registrar para plugin (provável `/git-sky:git-sky`); skill também dispara por linguagem natural ("faz meu git-sky", "retrospectiva do github"). Validar o nome exato do comando na implementação.
+
+## 14. Voz da nota (decidido por Julio: opção c)
+
+- **Cartão 13 — "Uma nota do observatório":** o Claude como observador, falando com a pessoa na 2ª pessoa ("Seu céu de 2026 teve 212 noites claras..."). Nunca finge ter acompanhado o trabalho ("eu vi você..."). 3–5 frases, ≤ 400 caracteres, só agregados do `dados.json`, sem bajulação, termina olhando para o próximo ano. Arquivo: `nota.txt`.
+- **Legendas sugeridas** (voz da própria pessoa, 1ª pessoa, mesmas regras de dados), aparecem no pôster final com botão "copiar legenda" e são citadas na entrega do comando:
+  - `legenda-stories.txt`: curta e casual, ≤ 280 caracteres ("Em 2026 abri 335 PRs...").
+  - `legenda-linkedin.txt`: mais longa e profissional, ≤ 1.300 caracteres, sem autopromoção exagerada nem clichê de LinkedIn ("humildemente", "jornada", "feliz em compartilhar"), sem hashtags em excesso (máx. 3).
+
+## 15. Questões em aberto
+
+Nenhuma.
+
+## 16. Formato LinkedIn (decidido por Julio: carrossel PDF + pôster 4:5)
+
+- **Mesmo HTML, duas proporções.** Cartões usam medidas relativas (container units / variáveis CSS) e renderizam em 9:16 (1080×1920) ou 4:5 (1080×1350). Seletor "Stories / LinkedIn" no topo do HTML. Não é crop do 9:16: cada cartão precisa ficar bem composto nas duas proporções.
+- **Carrossel:** botão "Baixar carrossel (PDF)" gera um PDF 1080×1350 por página no próprio navegador, sem biblioteca (cada página = JPEG embutido no PDF). Formato do post de documento do LinkedIn.
+- **Pôster avulso:** PNG 1080×1350 do cartão resumo.
+- **Cartões no carrossel:** todos os de stories, exceto o jogo (cartão 4) — no LinkedIn entra direto o cartão de commits. Ordem igual à de stories. Última página = pôster + crédito/disclaimer. Limite: ≤ 15 páginas.
+- **Navegadores:** mesma regra do PNG (§13): Chrome/Edge/Firefox; aviso no Safari se o canvas falhar.
+- **Por script:** expor função equivalente à de PNG para gerar o PDF sem clique (ex.: `window.__carrossel()`), para testes e automação.
