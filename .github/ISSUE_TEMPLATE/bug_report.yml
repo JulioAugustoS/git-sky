@@ -33,7 +33,7 @@ body:
     id: versions
     attributes:
       label: Versions
-      placeholder: "git-sky 0.3.0 · gh 2.x · Python 3.x · macOS 15"
+      placeholder: "git-sky 0.3.1 · gh 2.x · Python 3.x · macOS 15"
     validations:
       required: true
   - type: dropdown

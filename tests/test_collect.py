@@ -359,7 +359,7 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(set(t), {"commits", "prs_opened", "prs_merged", "merge_rate", "prs_reviewed",
                                   "reviews", "issues", "repos", "lines_added", "lines_deleted",
                                   "contributions"})
-        self.assertEqual(d["version"], "0.3.0")
+        self.assertEqual(d["version"], "0.3.1")
         self.assertEqual(d["year"], 2026)
         self.assertEqual(d["tz"], TZ)
         self.assertEqual(d["window"],
@@ -381,7 +381,7 @@ class CollectTests(unittest.TestCase):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         with open(os.path.join(root, ".claude-plugin", "plugin.json"), encoding="utf-8") as fh:
             self.assertEqual(json.load(fh)["version"], collect.VERSION)
-        self.assertEqual(collect.VERSION, "0.3.0")
+        self.assertEqual(collect.VERSION, "0.3.1")
 
     def test_limits_always_present(self):
         d, _ = run_collect(FakeGh())

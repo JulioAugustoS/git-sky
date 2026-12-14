@@ -28,7 +28,7 @@ import persona
 from ghcli import (_RATE_RE, Gh, GhError, GhNotAuthenticated, GhNotInstalled, MissingScope, RateLimited,
                    SsoRequired)
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 
 SEARCH_CAP = 1000       # a busca devolve no máximo 1.000 resultados por consulta
 PAGE = 100

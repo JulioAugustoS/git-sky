@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.3.1] - 2026-12-14
+
+### Fixed
+- `SKILL.md`: the text rules no longer say commits come only from the default branch; they now follow the commits sentence in `limits` (default + integration branches, or default only with `--so-padrao`).
+
 ## [0.3.0] - 2026-12-14
 
 ### Added
