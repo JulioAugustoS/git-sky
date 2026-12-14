@@ -6,6 +6,16 @@ from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
+def get_zone(tz: str):
+    """ZoneInfo(tz); em UTC sem tzdata (Windows) cai em `timezone.utc`. ValueError se inválido."""
+    try:
+        return ZoneInfo(tz)
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        if tz.strip().upper() == "UTC":
+            return timezone.utc
+        raise ValueError("fuso inválido: %s" % tz)
+
+
 def calendar_stats(days: List[Dict[str, Any]], window_to: str) -> Dict[str, Any]:
     """Estatísticas do calendário de contribuições até `window_to` (inclusive)."""
     kept = sorted((d for d in days if d["date"] <= window_to), key=lambda d: d["date"])
@@ -81,10 +91,7 @@ def _parse_utc(ts: str) -> datetime:
 
 
 def clock(timestamps_utc: List[str], tz: str) -> Optional[Dict[str, Any]]:
-    try:
-        zone = ZoneInfo(tz)
-    except (ZoneInfoNotFoundError, ValueError, OSError):
-        raise ValueError("fuso inválido: %s" % tz)
+    zone = get_zone(tz)
     if not timestamps_utc:
         return None
     by_hour = [0] * 24

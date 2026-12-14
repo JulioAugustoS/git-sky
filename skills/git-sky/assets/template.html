@@ -329,6 +329,8 @@ body[data-format="linkedin"] .poster-actions [data-mode="stories"] { display: no
   var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   function n(v) { return Number(v) || 0; }
+  /* sem contribuições a persona ("Cometa") seria falsa: some o cartão e a linha do pôster */
+  var hasActivity = n(t.contributions) > 0;
   function fmt(v) { return Math.round(n(v)).toLocaleString('pt-BR'); }
   function dec(v) { return n(v).toLocaleString('pt-BR', { maximumFractionDigits: 1 }); }
   function plural(v, one, many) { return n(v) === 1 ? one : many; }
@@ -757,7 +759,7 @@ body[data-format="linkedin"] .poster-actions [data-mode="stories"] { display: no
         b.appendChild(rv(serif(fmt(cal.biggest_day.count) + ' ' + plural(cal.biggest_day.count, 'contribuição', 'contribuições') + ' num único dia.', 'sub'), 1));
       } },
 
-    { id: 'persona', label: 'a constelação do seu ano', show: true, foot: String(D.year),
+    { id: 'persona', label: 'a constelação do seu ano', show: hasActivity, foot: String(D.year),
       build: function (b) {
         b.appendChild(vis(constellationSvg(login + '|' + (D.persona && D.persona.id))));
         b.appendChild(rv(big((D.persona && D.persona.name) || '', 17, 14, false), 0));
@@ -795,9 +797,11 @@ body[data-format="linkedin"] .poster-actions [data-mode="stories"] { display: no
           [cal.active_days, 'dias ativos'], [t.repos, plural(t.repos, 'repositório', 'repositórios')], [cal.longest_streak, 'maior sequência']]
           .forEach(function (s) { add(stats, add(h('div', 'stat'), big(fmt(s[0]), 9.5, 8.6), lbl(s[1]))); });
         b.appendChild(stats);
-        var pl = rv(h('div', 'persona-line'), 4);
-        add(pl, lbl('constelação'), serif((D.persona && D.persona.name) || ''));
-        b.appendChild(pl);
+        if (hasActivity) {
+          var pl = rv(h('div', 'persona-line'), 4);
+          add(pl, lbl('constelação'), serif((D.persona && D.persona.name) || ''));
+          b.appendChild(pl);
+        }
       } }
   ];
 

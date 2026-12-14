@@ -27,6 +27,13 @@ class MissingScope(GhError):
         self.scope = scope
 
 
+class GhTooOld(GhError):
+    """gh sem `--slurp` (< 2.48). A mensagem não carrega nomes de repo e pode ser exibida."""
+
+    def __init__(self):
+        super().__init__("atualize o gh (≥ 2.48)")
+
+
 class SsoRequired(GhError):
     def __init__(self, org: Optional[str] = None):
         super().__init__("SAML SSO exigido para a organização")
@@ -34,7 +41,7 @@ class SsoRequired(GhError):
 
 
 def default_runner(args: List[str]) -> Tuple[int, str, str]:
-    proc = subprocess.run(args, capture_output=True, text=True)
+    proc = subprocess.run(args, capture_output=True, encoding="utf-8", errors="replace")
     return proc.returncode, proc.stdout, proc.stderr
 
 
@@ -128,6 +135,8 @@ class Gh:
         if rc != 0:
             if "SAML" in out or "SAML" in err:
                 raise SsoRequired()
+            if re.search(r"unknown flag", err, re.IGNORECASE):
+                raise GhTooOld()
             raise GhError("falha em gh api %s (código %d): %s" % (path, rc, err.strip()[:200]))
         try:
             pages = json.loads(out)

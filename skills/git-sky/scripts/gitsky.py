@@ -15,13 +15,16 @@ import urllib.request
 import webbrowser
 from datetime import datetime
 from typing import Callable, List, Optional
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import build
 import collect
-from ghcli import (Gh, GhError, GhNotAuthenticated, GhNotInstalled, MissingScope, SsoRequired)
+from ghcli import (Gh, GhError, GhNotAuthenticated, GhNotInstalled, GhTooOld, MissingScope,
+                   SsoRequired)
+import aggregate
 
 SSO_URL = "https://github.com/settings/connections/applications"
+SSO_HIDDEN_MSG = ("há org(s) que exigem SSO e não puderam ser listadas: "
+                  "autorize o token do gh em %s" % SSO_URL)
 
 
 def default_tz() -> str:
@@ -37,9 +40,9 @@ def default_tz() -> str:
         name = name.lstrip(":")
         if name:
             try:
-                ZoneInfo(name)
+                aggregate.get_zone(name)
                 return name
-            except (ZoneInfoNotFoundError, ValueError, OSError):
+            except ValueError:
                 continue
     return "UTC"
 
@@ -71,6 +74,8 @@ def _error_message(err: Exception, org: Optional[str] = None) -> str:
     if isinstance(err, SsoRequired):
         return ("a org%s exige SSO: autorize o token do gh em %s "
                 "(ou rode gh auth refresh) e tente de novo" % (" (%s)" % org if org else "", SSO_URL))
+    if isinstance(err, GhTooOld):
+        return str(err)
     if isinstance(err, GhNotAuthenticated):
         return "rode: gh auth login"
     if isinstance(err, GhNotInstalled):
@@ -83,8 +88,8 @@ def _coletar(args: argparse.Namespace, gh: Gh, now: Optional[datetime],
              fetch: Callable[[str], bytes]) -> int:
     tz = args.tz or default_tz()
     try:
-        zone = ZoneInfo(tz)
-    except (ZoneInfoNotFoundError, ValueError, OSError):
+        zone = aggregate.get_zone(tz)
+    except ValueError:
         print("fuso inválido: %s" % tz, file=sys.stderr)
         return 1
     now = now or datetime.now(zone)
@@ -93,19 +98,28 @@ def _coletar(args: argparse.Namespace, gh: Gh, now: Optional[datetime],
     try:
         gh.check_auth()
         if not args.org:
-            orgs = collect.list_orgs(gh, year, now)
-            print("Orgs com contribuições em %d:" % year)
+            orgs, sso_hidden = collect.list_orgs_ex(gh, year, now)
+            if not orgs:
+                if sso_hidden:
+                    print(SSO_HIDDEN_MSG)
+                print("Você não faz parte de nenhuma org visível para este token.")
+                return 1
+            print("Suas orgs em %d:" % year)
             for o in orgs:
                 if o.get("sso_required"):
                     print("  %s  (exige SSO — autorize o token)" % o["login"])
                 else:
                     print("  %s  %d contribuições" % (o["login"], o["contributions"]))
+            if sso_hidden:
+                print(SSO_HIDDEN_MSG)
             print("escolha uma org com --org")
             return 2
         dados = collect.collect(gh, args.org, year, tz, now, hide_org=args.sem_org)
-    except collect.OrgNotFound:
+    except collect.OrgNotFound as err:
         print("org não encontrada entre as suas orgs: %s (rode sem --org para listar)" % args.org,
               file=sys.stderr)
+        if err.sso_hidden:
+            print(SSO_HIDDEN_MSG, file=sys.stderr)
         return 1
     except ValueError as err:
         print(str(err), file=sys.stderr)
@@ -120,7 +134,9 @@ def _coletar(args: argparse.Namespace, gh: Gh, now: Optional[datetime],
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(dados, fh, ensure_ascii=False, indent=2)
         fh.write("\n")
-    for stale in ("avatar-org.png", "avatar-pessoa.png"):  # nunca deixar avatar de execução anterior
+    # nunca deixar avatar nem texto (nota/legendas) de execução anterior: podem ser de outra org
+    for stale in ("avatar-org.png", "avatar-pessoa.png",
+                  "nota.txt", "legenda-stories.txt", "legenda-linkedin.txt"):
         try:
             os.remove(os.path.join(saida, stale))
         except FileNotFoundError:

@@ -168,6 +168,12 @@ class BuildHtmlTests(unittest.TestCase):
         for needle in ("window.GITSKY", "window.__cards", "window.__setFormat", "window.__render"):
             self.assertIn(needle, self.template)
 
+    def test_persona_hidden_when_zero_contributions(self):
+        t = self.template
+        self.assertIn("var hasActivity = n(t.contributions) > 0", t)
+        self.assertIn("id: 'persona', label: 'a constelação do seu ano', show: hasActivity", t)
+        self.assertIn("if (hasActivity) {", t)
+
     def test_no_forbidden_words(self):
         out = self.html()
         self.assertNotIn("wrapped", out.lower())

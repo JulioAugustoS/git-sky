@@ -32,9 +32,9 @@ O fluxo:
 1. O Claude lista as orgs em que você contribuiu no ano e pergunta qual usar.
 2. Coleta os números via `gh` e grava `dados.json` em `~/git-sky/`.
 3. Escreve a nota e as legendas (stories e LinkedIn) só com os números do `dados.json`.
-4. Monta `git-sky-<org>-<ano>.html` e abre no navegador.
+4. Monta `git-sky-<org>-<ano>.html` (com `--sem-org`: `git-sky-voce-<ano>.html`) e abre no navegador.
 
-Navegue com as setas do teclado ou clicando nas laterais. O seletor "Stories / LinkedIn" troca a proporção. Salve cada cartão pelo ícone no topo, ou use os botões do pôster final ("Salvar pra story", "Baixar carrossel (PDF)", "Salvar pôster 4:5", "Copiar legenda").
+Navegue com as setas do teclado ou clicando nas laterais. O seletor "stories / linkedin" troca a proporção. Salve cada cartão pelo ícone no topo, ou use os botões do pôster final ("Salvar pra story", que exporta abertura, commits, persona e pôster; "Baixar carrossel (PDF)"; "Salvar pôster 4:5"; "Copiar legenda"). Cartões sem dado somem, exceto abertura, mapa e pôster.
 
 Você também pode rodar o script direto:
 
@@ -53,7 +53,8 @@ python3 skills/git-sky/scripts/gitsky.py montar --abrir         # --saida
 - Tokens de app ou fine-grained passam na checagem de escopo sem que o `read:org` seja verificado. Se for o seu caso, a falha aparece só ao consultar a org; use o login normal do `gh`.
 - Orgs com SSO: autorize o token do `gh` em https://github.com/settings/connections/applications.
 - Python 3.9 ou mais novo. Só biblioteca padrão, nada de `pip install`.
-- Para exportar imagens: Chrome, Edge ou Firefox, de preferência no computador.
+- Para exportar imagens: Chrome ou Edge (testados); Firefox deve funcionar, ainda não verificado. De preferência no computador.
+- Testado em macOS e Linux.
 
 ## Privacidade
 
@@ -75,10 +76,10 @@ Como nenhum nome de repo é gravado, a conferência é pelo próprio GitHub: abr
 - "PRs revisados" conta PRs distintos; o total de reviews aparece como número secundário.
 - Ano em andamento: os cartões indicam "até" a data da coleta.
 - Exportar no iPhone pode falhar em qualquer navegador do iOS, porque todos usam o WebKit. Use um computador.
-- Firefox e Safari no desktop ainda não foram verificados; o alvo testado é Chrome/Edge.
+- Firefox deve funcionar, ainda não verificado; Safari no desktop também não foi verificado. O alvo testado é Chrome/Edge.
 
 ## Créditos e licença
 
-Feito por @JulioAugustoS. A técnica de exportação em imagem foi inspirada no claude-wrapped de @leolegends / @feBittar (MIT). Fontes: Instrument Serif e JetBrains Mono, sob a SIL Open Font License (ver `skills/git-sky/assets/fonts/OFL.txt`). Código sob licença MIT (ver `LICENSE`).
+Feito por @JulioAugustoS. A técnica de exportação em imagem foi inspirada no [claude-wrapped](https://github.com/leolegends/claude-wrapped) de @leolegends / @feBittar (MIT). Fontes: Instrument Serif e JetBrains Mono, sob a SIL Open Font License (ver `skills/git-sky/assets/fonts/OFL.txt`). Código sob licença MIT (ver `LICENSE`).
 
 Projeto não oficial, sem vínculo com o GitHub, Inc.

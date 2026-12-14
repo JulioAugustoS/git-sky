@@ -189,6 +189,23 @@ class RestTests(unittest.TestCase):
         with self.assertRaises(SsoRequired):
             Gh(fake(1, out, "gh: HTTP 403")).rest_paginated("/x")
 
+    def test_rest_paginated_old_gh_without_slurp(self):
+        with self.assertRaises(ghcli.GhTooOld) as ctx:
+            Gh(fake(1, "", "unknown flag: --slurp\nUsage: gh api")).rest_paginated("/x")
+        self.assertIn("atualize o gh (≥ 2.48)", str(ctx.exception))
+        self.assertIsInstance(ctx.exception, ghcli.GhError)
+
+    def test_default_runner_forces_utf8(self):
+        import subprocess
+        from unittest import mock
+        with mock.patch.object(subprocess, "run") as run:
+            run.return_value = mock.Mock(returncode=0, stdout="", stderr="")
+            ghcli.default_runner(["gh"])
+        kwargs = run.call_args.kwargs
+        self.assertEqual(kwargs.get("encoding"), "utf-8")
+        self.assertEqual(kwargs.get("errors"), "replace")
+        self.assertNotIn("text", kwargs)
+
     def test_rest_paginated_error(self):
         with self.assertRaises(ghcli.GhError):
             Gh(fake(1, "", "HTTP 404")).rest_paginated("/x")

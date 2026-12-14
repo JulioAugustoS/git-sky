@@ -6,8 +6,8 @@ import json
 import os
 import tempfile
 import unittest
-from datetime import datetime
-from zoneinfo import ZoneInfo
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 try:
     import _path  # noqa: F401
@@ -16,7 +16,7 @@ except ImportError:  # executed as `python -m unittest tests.test_collect`
 
 import collect
 import gitsky
-from ghcli import Gh, GhError, GhNotAuthenticated, MissingScope, SsoRequired
+from ghcli import Gh, GhError, GhNotAuthenticated, GhTooOld, MissingScope, SsoRequired
 
 FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
 TZ = "America/Sao_Paulo"
@@ -221,6 +221,17 @@ class PartialGh(FakeGh):
         return super().graphql_partial(query, variables)
 
 
+class NullNodeGh(FakeGh):
+    """Viewer cujo nó da org acme veio nulo por SAML; a listagem de contribuições é normal."""
+
+    def graphql_partial(self, query, variables):
+        if "organizations(first" in query:
+            v = load("viewer.json")
+            v["viewer"]["organizations"]["nodes"][0] = None
+            return v, [{"message": "SAML enforcement", "path": ["viewer", "organizations", "nodes", 0]}]
+        return super().graphql_partial(query, variables)
+
+
 class PartialTests(unittest.TestCase):
     def test_list_orgs_flags_saml_org_and_keeps_others(self):
         class P(FakeGh):
@@ -372,6 +383,86 @@ class CliTests(unittest.TestCase):
             self.assertTrue(os.path.exists(os.path.join(tmp, "dados.json")))
             self.assertFalse(os.path.exists(os.path.join(tmp, "avatar-org.png")))
             self.assertIn("aviso", out + err)
+
+    def test_cli_coletar_removes_stale_texts(self):
+        names = ("nota.txt", "legenda-stories.txt", "legenda-linkedin.txt")
+        with tempfile.TemporaryDirectory() as tmp:
+            for n in names:
+                with open(os.path.join(tmp, n), "w", encoding="utf-8") as fh:
+                    fh.write("texto de outra org")
+            code, out, err = run_cli(["coletar", "--tz", TZ, "--org", "acme", "--saida", tmp], FakeGh())
+            self.assertEqual(code, 0, out + err)
+            for n in names:
+                self.assertFalse(os.path.exists(os.path.join(tmp, n)), n)
+
+    def test_cli_failed_coletar_keeps_texts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "nota.txt")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("x")
+            code, out, err = run_cli(["coletar", "--tz", TZ, "--org", "nao-existe", "--saida", tmp], FakeGh())
+            self.assertEqual(code, 1)
+            self.assertTrue(os.path.exists(path))
+
+    def test_cli_listing_header_and_no_orgs(self):
+        code, out, err = run_cli(["coletar", "--tz", TZ], FakeGh())
+        self.assertIn("Suas orgs em 2026:", out)
+        self.assertNotIn("Orgs com contribuições", out)
+
+        class Empty(FakeGh):
+            def graphql_partial(self, query, variables):
+                if "organizations(first" in query:
+                    return {"viewer": {"login": "x", "organizations": {"nodes": []}}}, []
+                return super().graphql_partial(query, variables)
+
+        code, out, err = run_cli(["coletar", "--tz", TZ], Empty())
+        self.assertEqual(code, 1)
+        self.assertIn("Você não faz parte de nenhuma org visível para este token.", out + err)
+
+    def test_cli_listing_sso_hidden_hint(self):
+        code, out, err = run_cli(["coletar", "--tz", TZ], NullNodeGh())
+        self.assertEqual(code, 2)
+        self.assertIn("exigem SSO e não puderam ser listadas", out)
+        self.assertIn("https://github.com/settings/connections/applications", out)
+        self.assertIn("globex", out)
+
+    def test_cli_org_not_found_adds_sso_hint_only_when_saml_seen(self):
+        code, out, err = run_cli(["coletar", "--tz", TZ, "--org", "acme"], NullNodeGh())
+        self.assertEqual(code, 1)
+        self.assertIn("org não encontrada", err)
+        self.assertIn("SSO", err)
+        self.assertIn("https://github.com/settings/connections/applications", err)
+        code, out, err = run_cli(["coletar", "--tz", TZ, "--org", "nao-existe"], FakeGh())
+        self.assertNotIn("SSO", err)
+
+    def test_cli_gh_too_old_message(self):
+        gh = FakeGh(rest_error=GhTooOld())
+        code, out, err = run_cli(["coletar", "--tz", TZ, "--org", "acme"], gh)
+        self.assertEqual(code, 1)
+        self.assertIn("atualize o gh (≥ 2.48)", err)
+
+    def test_default_tz_utc_without_tzdata(self):
+        import aggregate
+        orig = aggregate.ZoneInfo
+
+        def no_tzdata(name):
+            raise ZoneInfoNotFoundError(name)
+
+        aggregate.ZoneInfo = no_tzdata
+        try:
+            self.assertIs(aggregate.get_zone("UTC"), timezone.utc)
+            with self.assertRaises(ValueError):
+                aggregate.get_zone("America/Sao_Paulo")
+            # clock e collect funcionam com UTC mesmo sem tzdata
+            self.assertEqual(aggregate.clock(["2026-03-01T15:00:00Z"], "UTC")["peak_hour"], 15)
+            d = collect.collect(FakeGh(), "acme", 2026, "UTC",
+                                datetime(2026, 12, 14, 10, 0, tzinfo=timezone.utc))
+            self.assertEqual(d["tz"], "UTC")
+            code, out, err = run_cli(["coletar", "--tz", "UTC", "--org", "acme", "--saida",
+                                      tempfile.mkdtemp()], FakeGh())
+            self.assertEqual(code, 0, out + err)
+        finally:
+            aggregate.ZoneInfo = orig
 
 
 if __name__ == "__main__":

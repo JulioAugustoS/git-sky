@@ -9,7 +9,6 @@ import json
 import re
 from datetime import datetime
 from typing import Any, Dict, List, Optional
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import aggregate
 import persona
@@ -55,7 +54,9 @@ REVIEWS_QUERY = """query($id: ID!, $from: DateTime!, $to: DateTime!, $after: Str
 
 
 class OrgNotFound(Exception):
-    pass
+    def __init__(self, login: str = "", sso_hidden: bool = False):
+        super().__init__(login)
+        self.sso_hidden = sso_hidden  # alguma org SAML veio nula e pode ser a procurada
 
 
 def _range(win: Dict[str, Any]) -> Dict[str, str]:
@@ -69,6 +70,8 @@ def _viewer(gh: Gh) -> Dict[str, Any]:
     if not viewer:
         _raise_for(errors)
         return {}
+    viewer = dict(viewer)
+    viewer["_sso_hidden"] = any(_is_saml(e) for e in errors)
     return viewer
 
 
@@ -90,10 +93,18 @@ def _org_nodes(viewer: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 def list_orgs(gh: Gh, year: int, now: datetime) -> List[Dict[str, Any]]:
     """Orgs do viewer com contribuições na janela, ordenadas por contribuições desc."""
+    return list_orgs_ex(gh, year, now)[0]
+
+
+def list_orgs_ex(gh: Gh, year: int, now: datetime):
+    """Como `list_orgs`, mas devolve também `sso_hidden`: True se alguma org SAML
+    veio nula na consulta do viewer e por isso nem aparece na lista."""
     win = aggregate.window(year, now)
-    nodes = _org_nodes(_viewer(gh))
+    viewer = _viewer(gh)
+    sso_hidden = bool(viewer.get("_sso_hidden"))
+    nodes = _org_nodes(viewer)
     if not nodes:
-        return []
+        return [], sso_hidden
     fields = " ".join(
         "o%d: contributionsCollection(organizationID: %s, from: $from, to: $to)"
         " { contributionCalendar { totalContributions } }" % (i, json.dumps(n["id"]))
@@ -126,7 +137,7 @@ def list_orgs(gh: Gh, year: int, now: datetime) -> List[Dict[str, Any]]:
             "contributions": 0 if flagged else (cal.get("totalContributions", 0) or 0),
             "sso_required": flagged,
         })
-    return sorted(orgs, key=lambda o: (-o["contributions"], o["login"]))
+    return sorted(orgs, key=lambda o: (-o["contributions"], o["login"])), sso_hidden
 
 
 def _paginate(gh: Gh, query: str, base: Dict[str, Any], field: str) -> List[Dict[str, Any]]:
@@ -172,17 +183,14 @@ def _commit_timestamps(gh: Gh, login: str, repos: List[str], win: Dict[str, Any]
 
 def collect(gh: Gh, org_login: str, year: int, tz: str, now: datetime,
             hide_org: bool = False) -> Dict[str, Any]:
-    try:
-        ZoneInfo(tz)
-    except (ZoneInfoNotFoundError, ValueError, OSError):
-        raise ValueError("fuso inválido: %s" % tz)
+    aggregate.get_zone(tz)
     win = aggregate.window(year, now)
 
     viewer = _viewer(gh)
     org = next((n for n in _org_nodes(viewer)
                 if n.get("login", "").lower() == org_login.lower()), None)
     if org is None:
-        raise OrgNotFound(org_login)
+        raise OrgNotFound(org_login, bool(viewer.get("_sso_hidden")))
 
     base = dict(_range(win))
     base["id"] = org["id"]
