@@ -39,7 +39,7 @@ Os comandos ficam em `scripts/gitsky.py`, dentro da pasta desta skill (use o dir
 
 ## 4. Regras dos textos
 
-Todos os números vêm exclusivamente de `dados.json`. Não invente, não arredonde para parecer maior, não estime. Se `window.partial` for `true`, deixe claro que o ano está em andamento (ex.: "até 14 dez", usando `window.to`). Respeite `limits`: por exemplo, commits vêm da busca do GitHub (só a branch padrão), reviews não entram no calendário e linguagens vêm dos repos onde a pessoa commitou. Nada de nomes de repo, PR, colega ou código. Sem bajulação.
+Todos os números vêm exclusivamente de `dados.json`. Não invente, não arredonde para parecer maior, não estime. Se `window.partial` for `true`, deixe claro que o ano está em andamento (ex.: "até 14 dez", usando `window.to`). Respeite `limits` e use a frase sobre commits que estiver lá (por padrão, commits vêm da branch padrão e das branches de integração, como develop, staging e release; com `--so-padrao`, só da branch padrão). Também: reviews não entram no calendário e linguagens vêm dos repos onde a pessoa commitou. Nada de nomes de repo, PR, colega ou código. Sem bajulação.
 
 - **Org oculta:** se `org` for `null` em `dados.json` (`--sem-org`), nunca cite nome, login nem descrição da org em nenhum texto; diga "minha org" / "sua org".
 
