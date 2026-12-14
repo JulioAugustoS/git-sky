@@ -170,11 +170,7 @@ class GraphqlPartialTests(unittest.TestCase):
             Gh(fake(1, json.dumps(SAML))).graphql("q", {})
 
 
-class RestTests(unittest.TestCase):
-
-
-
-
+class RunnerTests(unittest.TestCase):
     def test_default_runner_forces_utf8(self):
         import subprocess
         from unittest import mock
@@ -185,7 +181,6 @@ class RestTests(unittest.TestCase):
         self.assertEqual(kwargs.get("encoding"), "utf-8")
         self.assertEqual(kwargs.get("errors"), "replace")
         self.assertNotIn("text", kwargs)
-
 
 
 class RestGetTests(unittest.TestCase):

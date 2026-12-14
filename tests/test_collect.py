@@ -567,6 +567,21 @@ class CollectTests(unittest.TestCase):
         ends = {b for k, o, a, b, after in gh.searches} | {b for o, a, b, p, pp, t in gh.rest_calls}
         self.assertEqual(max(ends), "2027-01-01")
 
+    def test_reviewed_prs_filtered_to_local_window(self):
+        data = {"acme": empty_data()}
+        data["acme"]["reviewed"] = [
+            reviewed("RA", "2026-12-15T01:00:00Z", 2),  # 14/12 22:00 local: conta
+            reviewed("RB", "2026-12-15T13:00:00Z", 3),  # 15/12 local: fora
+            reviewed("RC", "2025-12-31T12:00:00Z", 4),  # from-1 (31/12 local): fora
+            reviewed("RD", "2026-01-01T02:00:00Z", 5),  # 31/12 23:00 local: fora
+        ]
+        gh = FakeGh(data=data)
+        d, _ = run_collect(gh)
+        self.assertEqual(d["totals"]["prs_reviewed"], 1)
+        self.assertEqual(d["totals"]["reviews"], 2)
+        self.assertEqual(d["totals"]["contributions"], 1)
+        self.assertIn("createdAt", collect.REVIEWS_QUERY_TMPL)
+
     def test_no_contributions_collection_left(self):
         with open(collect.__file__, encoding="utf-8") as fh:
             src = fh.read()

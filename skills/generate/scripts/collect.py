@@ -57,7 +57,7 @@ PRS_QUERY = _SEARCH % ("... on PullRequest { createdAt merged additions deletion
 ISSUES_QUERY = _SEARCH % "... on Issue { createdAt }"
 # `reviewed-by:@me` sozinho também devolve PRs da própria pessoa
 REVIEWS_SEARCH = "reviewed-by:@me -author:@me org:%s type:pr"
-REVIEWS_QUERY_TMPL = _SEARCH.replace("%s", "... on PullRequest { id reviews(author: %s) { totalCount } }")
+REVIEWS_QUERY_TMPL = _SEARCH.replace("%s", "... on PullRequest { id createdAt reviews(author: %s) { totalCount } }")
 
 Sleep = Callable[[float], None]
 Clock = Callable[[], float]
@@ -404,7 +404,7 @@ def collect(gh: Gh, org_login: str, year: int, tz: str, now: datetime,
         gh, reviews_query, REVIEWS_SEARCH % org_q, sleep), flags, progress)
     review_counts: Dict[str, int] = {}
     for n in reviewed:
-        if n.get("id"):
+        if n.get("id") and in_window(n.get("createdAt")):
             review_counts[n["id"]] = ((n.get("reviews") or {}).get("totalCount", 0)) or 0
 
     # issues
