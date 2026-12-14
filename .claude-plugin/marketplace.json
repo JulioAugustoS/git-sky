@@ -1,0 +1,15 @@
+{
+  "name": "git-sky",
+  "description": "Retrospectiva do seu ano no GitHub, por organização, em stories e carrossel para LinkedIn.",
+  "owner": {
+    "name": "Julio Sousa",
+    "url": "https://github.com/JulioAugustoS"
+  },
+  "plugins": [
+    {
+      "name": "git-sky",
+      "source": "./",
+      "description": "Retrospectiva do seu ano no GitHub, por organização, em stories e carrossel para LinkedIn. Tudo roda na sua máquina."
+    }
+  ]
+}

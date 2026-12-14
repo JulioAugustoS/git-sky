@@ -1,0 +1,23 @@
+{
+ "viewer": {
+  "login": "julia-teste",
+  "name": "Júlia Teste",
+  "avatarUrl": "https://avatars.example/u/1?v=4",
+  "organizations": {
+   "nodes": [
+    {
+     "id": "O_acme",
+     "login": "acme",
+     "name": "Acme",
+     "avatarUrl": "https://avatars.example/o/1?v=4"
+    },
+    {
+     "id": "O_globex",
+     "login": "globex",
+     "name": "Globex",
+     "avatarUrl": "https://avatars.example/o/2?v=4"
+    }
+   ]
+  }
+ }
+}

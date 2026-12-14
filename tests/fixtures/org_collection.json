@@ -1,0 +1,81 @@
+{
+ "viewer": {
+  "contributionsCollection": {
+   "totalCommitContributions": 40,
+   "totalIssueContributions": 3,
+   "totalPullRequestReviewContributions": 12,
+   "totalRepositoriesWithContributedCommits": 2,
+   "contributionCalendar": {
+    "totalContributions": 99,
+    "weeks": [
+     {
+      "contributionDays": [
+       {
+        "date": "2026-01-04",
+        "contributionCount": 0
+       },
+       {
+        "date": "2026-01-05",
+        "contributionCount": 3
+       },
+       {
+        "date": "2026-01-06",
+        "contributionCount": 2
+       },
+       {
+        "date": "2026-01-07",
+        "contributionCount": 5
+       }
+      ]
+     },
+     {
+      "contributionDays": [
+       {
+        "date": "2026-03-10",
+        "contributionCount": 41
+       },
+       {
+        "date": "2026-12-20",
+        "contributionCount": 7
+       }
+      ]
+     }
+    ]
+   },
+   "commitContributionsByRepository": [
+    {
+     "repository": {
+      "nameWithOwner": "acme/segredo-alpha",
+      "primaryLanguage": {
+       "name": "Go"
+      }
+     },
+     "contributions": {
+      "totalCount": 30,
+      "nodes": [
+       {
+        "occurredAt": "2026-01-05T09:30:00Z"
+       }
+      ]
+     }
+    },
+    {
+     "repository": {
+      "nameWithOwner": "acme/segredo-beta",
+      "primaryLanguage": {
+       "name": "Python"
+      }
+     },
+     "contributions": {
+      "totalCount": 10,
+      "nodes": [
+       {
+        "occurredAt": "2026-02-01T12:00:00Z"
+       }
+      ]
+     }
+    }
+   ]
+  }
+ }
+}
