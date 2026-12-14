@@ -64,11 +64,13 @@ You can also run the script directly from a clone of this repo:
 
 ```
 python3 skills/generate/scripts/gitsky.py coletar                # list your orgs
-python3 skills/generate/scripts/gitsky.py coletar --org <login>  # --ano, --tz, --saida, --sem-org
+python3 skills/generate/scripts/gitsky.py coletar --org <login>  # --ano, --tz, --saida, --sem-org, --branches, --so-padrao
 python3 skills/generate/scripts/gitsky.py montar --abrir         # --saida
 ```
 
 `--sem-org` hides the org's name and avatar (it becomes "sua org").
+
+Besides the default branch, commits on integration branches are counted by default: `develop, dev, development, staging, stg, stage, homolog, hml, qa, release, release/*, releases/*` (glob, case-insensitive). `--branches "develop,stg,release/*"` replaces that list; `--so-padrao` reads only the default branch (0.2.x behavior). They cannot be used together.
 
 ## Requirements
 
@@ -101,7 +103,8 @@ The green contribution graph on your profile, filtered by org, is not a good ref
 
 ## Limits
 
-- Commits come from GitHub's commit search, which only indexes each repository's default branch; a squash merge counts as one commit.
+- Commits come from the default branch (GitHub's commit search, which only indexes it) and from integration branches (`develop`, `staging`, `release/*`…) of the repositories where you have activity (commits or PRs in the window). Merge commits from those branches are not counted. The same commit on several branches counts once (same SHA, or same author date and title, which covers rebase and cherry-pick). A squash merge counts as one commit, and a release squash (N commits turned into a new one on another branch) may count one extra. A repository with more than 1,000 branches is only partly read.
+- The search check below only covers the default branch, so the commit total can be higher than the Commits tab count.
 - The calendar adds up commits, opened PRs and issues (reviews have no reliable date here).
 - GitHub allows 30 commit searches per minute, so collection is paced and takes a few minutes on a large org.
 - Languages come from the repositories you committed to, not from the code you wrote. The top 5 may add up to less than 100%.

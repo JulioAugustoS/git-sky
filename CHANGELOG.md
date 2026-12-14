@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-14
+
+### Added
+- Commits on integration branches are now counted, not only the default branch: `develop, dev, development, staging, stg, stage, homolog, hml, qa, release, release/*, releases/*` in repositories where you have activity, read through GraphQL commit history (no extra commit-search calls).
+- `coletar --branches "develop,stg,release/*"` replaces the branch list; `coletar --so-padrao` keeps the 0.2.x behavior (default branch only).
+
+### Changed
+- Merge commits from integration branches are ignored, and the same commit across branches counts once (same SHA, or same author date and title for rebase/cherry-pick). A release squash may still count one extra; this is stated in `limits`.
+- The `limits` sentence about commits now describes the branches that were read.
+
 ## [0.2.1] - 2026-12-14
 
 ### Added
