@@ -67,11 +67,20 @@ python3 skills/generate/scripts/gitsky.py montar --abrir         # --saida
 
 ## Como conferir os números
 
-Como nenhum nome de repo é gravado, a conferência é pelo próprio GitHub: abra o seu perfil, escolha o ano e filtre o gráfico de contribuições pela org. Os totais de commits, PRs, reviews e issues devem bater com o `dados.json`, respeitando os limites abaixo.
+Como nenhum nome de repo é gravado, a conferência é pela própria busca do GitHub, a mesma fonte da coleta. Em github.com/search, troque `<org>` e as datas pela sua janela:
+
+- PRs: `author:@me org:<org> type:pr created:2026-01-01..2026-12-31` (acrescente `is:merged` para os mergeados)
+- PRs revisados: `reviewed-by:@me org:<org> type:pr created:2026-01-01..2026-12-31`
+- Issues: `author:@me org:<org> type:issue created:2026-01-01..2026-12-31`
+- Commits (aba Commits): `author:<seu-login> org:<org> author-date:2026-01-01..2026-12-31`
+
+Os totais devem bater com o `dados.json`, respeitando os limites abaixo. O gráfico verde do perfil filtrado pela org não serve para conferir: ele esconde contribuições em repos privados.
 
 ## Limites
 
-- Commits contam só a branch padrão; squash merge conta 1 commit.
+- Commits vêm da busca do GitHub, que indexa só a branch padrão de cada repo; squash merge conta 1 commit.
+- O calendário soma commits, PRs abertos e issues (reviews não têm data). Ele pode não bater com o gráfico verde do seu perfil, que esconde contribuições em repos privados como "restritas".
+- A busca do GitHub limita 30 consultas de commits por minuto: a coleta espaça as chamadas e leva alguns minutos numa org grande.
 - Linguagens vêm dos repos onde você commitou, não do código que você escreveu. O top 5 pode somar menos de 100%.
 - "PRs revisados" conta PRs distintos; o total de reviews aparece como número secundário.
 - Ano em andamento: os cartões indicam "até" a data da coleta.
