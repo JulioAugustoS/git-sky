@@ -4,23 +4,31 @@ Fonte: API de busca (GraphQL `search` para PRs, reviews e issues; REST `search/c
 para commits). O `contributionsCollection` não serve: contribuições em repos privados da
 org viram `restrictedContributionsCount`, sem org, e somem do filtro por organização.
 
+A busca de commits só indexa a branch padrão. Depois dela, nos repos com atividade da
+pessoa, o histórico das branches de integração (develop, staging, release…) é lido via
+GraphQL (`history(author:)`) e somado, sem merge commits e sem repetir commits já vistos
+(mesmo sha, ou mesma data de autoria + título, que é o que sobra de rebase/cherry-pick).
+
 Nomes de repo, títulos e colegas existem só em memória aqui dentro; o retorno de
 `collect` nunca os inclui, e o progresso em stderr só mostra contadores.
 """
 from __future__ import annotations
 
+import fnmatch
+import hashlib
 import json
 import re
 import sys
 import time
-from datetime import date, datetime, timedelta
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from datetime import date, datetime, timedelta, timezone
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 import aggregate
 import persona
-from ghcli import Gh, GhError, RateLimited, SsoRequired
+from ghcli import (_RATE_RE, Gh, GhError, GhNotAuthenticated, GhNotInstalled, MissingScope, RateLimited,
+                   SsoRequired)
 
-VERSION = "0.2.1"
+VERSION = "0.3.0"
 
 SEARCH_CAP = 1000       # a busca devolve no máximo 1.000 resultados por consulta
 PAGE = 100
@@ -32,16 +40,32 @@ TRANSIENT_RETRIES = 3   # HTTP 5xx/timeout da busca (consultas pesadas estouram 
 TRANSIENT_WAIT = 3.0    # espera base entre tentativas transitórias (3, 6, 9 s)
 MIN_PAGE = 25           # na busca GraphQL, cada 502 reduz a página à metade até este piso
 
+# branches de integração (glob do fnmatch, sem diferenciar maiúsculas)
+DEFAULT_BRANCHES = ("develop", "dev", "development", "staging", "stg", "stage", "homolog", "hml",
+                    "qa", "release", "release/*", "releases/*")
+BRANCH_BATCH = 10       # aliases por consulta GraphQL (repos ou branches)
+REFS_MAX_PAGES = 10     # 100 branches por página: repo com mais de 1.000 fica pela metade
+HISTORY_MAX_PAGES = 50  # 100 commits por página e por branch
+HEADLINE_KEY = 60       # caracteres do título usados na chave de dedupe (o GitHub corta títulos longos)
+
 LIMIT_CAP = "busca limitada a 1.000 itens em algum dia"
 LIMIT_INCOMPLETE = "a busca do GitHub pode ter deixado alguns commits de fora"
+LIMIT_BRANCHES_OFF = "commits vêm da busca do GitHub, que indexa só a branch padrão de cada repo"
+LIMIT_BRANCHES_DEFAULT = ("commits vêm da branch padrão (busca do GitHub) e de branches de integração "
+                          "(develop, staging, release…); merge commits dessas branches não contam e "
+                          "squash de release pode contar 1 a mais")
+LIMIT_BRANCHES_CUSTOM = ("commits vêm da branch padrão (busca do GitHub) e das branches escolhidas; "
+                         "merge commits dessas branches não contam e squash de release pode contar 1 a mais")
+LIMIT_REFS_CAP = "algum repo tinha branches demais; nem todas foram lidas"
+LIMIT_HISTORY_CAP = "alguma branch tinha commits demais; parte não foi lida"
+LIMIT_BRANCH_SKIPPED = "algum repo não pôde ser lido além da branch padrão"
 LIMITS = [
-    "commits vêm da busca do GitHub, que indexa só a branch padrão de cada repo",
     "o calendário soma commits, PRs e issues; reviews não têm data",
     "linguagens vêm dos repos onde você commitou, não do código que você escreveu",
 ]
 
 VIEWER_QUERY = """query {
-  viewer { login name avatarUrl
+  viewer { id login name avatarUrl
     organizations(first:100) { nodes { id login name avatarUrl } } }
 }"""
 
@@ -189,6 +213,33 @@ class _RestSearch:
         return data
 
 
+# ---------------------------------------------------------------- retry GraphQL
+
+def _halve(size: List[int]) -> None:
+    size[0] = max(MIN_PAGE, size[0] // 2)  # página menor estoura menos o tempo
+
+
+def _retrying(call: Callable[[], Any], sleep: Sleep, on_transient: Optional[Callable[[], None]] = None):
+    """Chama `call` com backoff de limite (60, 120, 180 s) e retry de erro transitório (5xx/timeout)."""
+    limited = transient = 0
+    while True:
+        try:
+            return call()
+        except RateLimited:
+            if limited == RATE_RETRIES:
+                raise
+            limited += 1
+            _stderr("limite de busca do GitHub: aguardando %d s…" % int(RATE_WAIT * limited))
+            sleep(RATE_WAIT * limited)
+        except GhError as err:
+            if not _is_transient(err) or transient == TRANSIENT_RETRIES:
+                raise
+            transient += 1
+            if on_transient is not None:
+                on_transient()
+            sleep(TRANSIENT_WAIT * transient)
+
+
 # ---------------------------------------------------------------- coleta fatiada
 
 Fetch = Callable[..., Tuple[int, List[Dict[str, Any]], bool]]
@@ -213,23 +264,10 @@ def _sliced(fetch_all: Fetch, a: date, b: date, flags: Set[str]) -> List[Dict[st
 
 def _graphql_fetcher(gh: Gh, query: str, base_q: str, sleep: Sleep):
     def page(variables: Dict[str, Any], size: List[int]) -> Dict[str, Any]:
-        limited = transient = 0
-        while True:
+        def call() -> Dict[str, Any]:
             variables["first"] = size[0]
-            try:
-                return (gh.graphql(query, variables).get("search")) or {}
-            except RateLimited:
-                if limited == RATE_RETRIES:
-                    raise
-                limited += 1
-                _stderr("limite de busca do GitHub: aguardando %d s…" % int(RATE_WAIT * limited))
-                sleep(RATE_WAIT * limited)
-            except GhError as err:
-                if not _is_transient(err) or transient == TRANSIENT_RETRIES:
-                    raise
-                transient += 1
-                size[0] = max(MIN_PAGE, size[0] // 2)  # página menor estoura menos o tempo
-                sleep(TRANSIENT_WAIT * transient)
+            return (gh.graphql(query, variables).get("search")) or {}
+        return _retrying(call, sleep, lambda: _halve(size))
 
     def fetch(a: date, b: date, force: bool = False):
         q = "%s created:%s" % (base_q, _span(a, b))
@@ -302,6 +340,205 @@ def _repo_languages(gh: Gh, ids: List[str]) -> Dict[str, Optional[str]]:
     return langs
 
 
+# ---------------------------------------------------------------- branches de integração
+
+_SKIP_TYPES = ("NOT_FOUND", "FORBIDDEN")
+_ALIAS_RE = re.compile(r"j\d+")
+
+
+def match_branches(names: Iterable[str], patterns: Sequence[str], default: Optional[str]) -> List[str]:
+    """Branches que casam com algum padrão (glob, sem diferenciar maiúsculas), sem a padrão."""
+    pats = [p.strip().lower() for p in patterns if p and p.strip()]
+    return [n for n in names
+            if n != default and any(fnmatch.fnmatchcase(n.lower(), p) for p in pats)]
+
+
+def _alias_call(gh: Gh, query: str, variables: Dict[str, Any]) -> Tuple[Dict[str, Any], Set[str]]:
+    """(data, aliases pulados). Repo/branch inacessível pula só o próprio alias."""
+    data, errors = gh.graphql_partial(query, variables)
+    skipped: Set[str] = set()
+    for e in errors:
+        kind, msg = str(e.get("type") or ""), str(e.get("message") or "")
+        path = e.get("path") or []
+        alias = str(path[0]) if path else ""
+        on_alias = _ALIAS_RE.fullmatch(alias) is not None
+        if _is_saml(e):
+            raise SsoRequired()
+        if on_alias and kind in _SKIP_TYPES:
+            skipped.add(alias)  # antes do teste de limite: a mensagem traz nome de repo
+            continue
+        # erro de um alias só é limite pelo tipo; a mensagem pode ter nome de repo com "abuse"
+        if _RATE_RE.search(kind) or (not on_alias and _RATE_RE.search(msg)):
+            raise RateLimited()
+        # só o tipo: a mensagem do GitHub pode trazer nome de repo ou branch
+        raise GhError("erro GraphQL nas branches (%s)%s"
+                      % (kind or "sem tipo", ": timeout" if _TRANSIENT_RE.search(msg) else ""))
+    return data or {}, skipped
+
+
+_FATAL = (RateLimited, SsoRequired, GhNotAuthenticated, GhNotInstalled, MissingScope)
+
+
+def _resilient(gh: Gh, batch: List[Dict[str, Any]], make: Callable[[List[Dict[str, Any]]], Tuple[str, Dict[str, Any]]],
+               sleep: Sleep, paged: bool = False) -> List[Optional[Dict[str, Any]]]:
+    """Nó de cada job do lote (None = pular). Passo opcional: não derruba a coleta.
+
+    Lote que esgota as tentativas é refeito um alias por consulta; job que ainda falha
+    é pulado. Limite (depois do backoff inteiro), SSO e falta de login continuam fatais.
+    """
+    def run(jobs: List[Dict[str, Any]]) -> List[Optional[Dict[str, Any]]]:
+        query, variables = make(jobs)
+        size = [PAGE]  # cada lote começa em 100; só o próprio lote encolhe
+
+        def call() -> Tuple[Dict[str, Any], Set[str]]:
+            if paged:
+                variables["first"] = size[0]
+            return _alias_call(gh, query, variables)
+        data, skipped = _retrying(call, sleep, (lambda: _halve(size)) if paged else None)
+        return [None if "j%d" % i in skipped else (data.get("j%d" % i) or None) for i in range(len(jobs))]
+
+    try:
+        return run(batch)
+    except _FATAL:
+        raise
+    except GhError:
+        if len(batch) == 1:
+            return [None]
+    out: List[Optional[Dict[str, Any]]] = []
+    for job in batch:
+        try:
+            out.extend(run([job]))
+        except _FATAL:
+            raise
+        except GhError:
+            out.append(None)
+    return out
+
+
+def _decl(n: int, fields: Sequence[str]) -> str:
+    return ", ".join("$%s%d: %s" % (f, i, t) for i in range(n) for f, t in fields)
+
+
+def _refs_query(n: int) -> str:
+    body = " ".join(
+        'j%d: repository(owner: $o%d, name: $n%d) { defaultBranchRef { name } '
+        'refs(refPrefix: "refs/heads/", first: 100, after: $c%d) '
+        '{ nodes { name } pageInfo { hasNextPage endCursor } } }' % (i, i, i, i) for i in range(n))
+    return "query(%s) { %s }" % (_decl(n, (("o", "String!"), ("n", "String!"), ("c", "String"))), body)
+
+
+def _history_query(n: int) -> str:
+    body = " ".join(
+        'j%d: repository(owner: $o%d, name: $n%d) { ref(qualifiedName: $r%d) { target { ... on Commit { '
+        'history(first: $first, after: $c%d, author: {id: $uid}, since: $since) { '
+        'nodes { oid authoredDate messageHeadline parents { totalCount } } '
+        'pageInfo { hasNextPage endCursor } } } } } }' % (i, i, i, i, i) for i in range(n))
+    decl = _decl(n, (("o", "String!"), ("n", "String!"), ("r", "String!"), ("c", "String")))
+    # sem `until`: o GitHub filtra since/until pela data de commit, e um commit da janela
+    # rebaseado/cherry-picked depois dela sumiria; o filtro da janela local corta o excesso
+    return ("query($uid: ID!, $since: GitTimestamp!, $first: Int!, %s) { %s }"
+            % (decl, body))
+
+
+def _repo_vars(batch: List[Dict[str, Any]]) -> Dict[str, Any]:
+    variables: Dict[str, Any] = {}
+    for i, job in enumerate(batch):
+        owner, _, name = job["repo"].partition("/")
+        variables["o%d" % i], variables["n%d" % i] = owner, name
+        if job.get("branch") is not None:
+            variables["r%d" % i] = "refs/heads/%s" % job["branch"]
+        if job["cursor"] is not None:
+            variables["c%d" % i] = job["cursor"]
+    return variables
+
+
+def _list_branches(gh: Gh, repos: List[str], patterns: Sequence[str], sleep: Sleep,
+                   progress: Progress, flags: Set[str], stats: Dict[str, int]) -> List[Tuple[str, str]]:
+    """(repo, branch) que casam com os padrões, em lotes de repos com aliases."""
+    pending = [{"repo": r, "cursor": None, "pages": 0, "names": []} for r in repos]
+    found: List[Tuple[str, str]] = []
+    done = 0
+    while pending:
+        batch, pending = pending[:BRANCH_BATCH], pending[BRANCH_BATCH:]
+        nodes = _resilient(gh, batch, lambda jobs: (_refs_query(len(jobs)), _repo_vars(jobs)), sleep)
+        for job, node in zip(batch, nodes):
+            if not node:
+                stats["skipped"] += 1
+                done += 1
+                continue
+            refs = node.get("refs") or {}
+            job["names"].extend(n["name"] for n in refs.get("nodes") or [] if n and n.get("name"))
+            job["pages"] += 1
+            info = refs.get("pageInfo") or {}
+            if info.get("hasNextPage") and info.get("endCursor"):
+                if job["pages"] < REFS_MAX_PAGES:
+                    job["cursor"] = info["endCursor"]
+                    pending.append(job)
+                    continue
+                flags.add(LIMIT_REFS_CAP)
+            default = (node.get("defaultBranchRef") or {}).get("name")
+            found.extend((job["repo"], b) for b in match_branches(job["names"], patterns, default))
+            done += 1
+        progress("lendo branches de integração: repo %d/%d…" % (done, len(repos)))
+    return found
+
+
+def _read_histories(gh: Gh, targets: List[Tuple[str, str]], uid: str, since: str,
+                    sleep: Sleep, progress: Progress, flags: Set[str],
+                    stats: Dict[str, int]) -> List[Tuple[str, Dict[str, Any]]]:
+    """Commits da pessoa em cada (repo, branch), como (repo, nó), em lotes de branches."""
+    pending = [{"repo": r, "branch": b, "cursor": None, "pages": 0} for r, b in targets]
+    out: List[Tuple[str, Dict[str, Any]]] = []
+    done = 0
+
+    def make(jobs: List[Dict[str, Any]]) -> Tuple[str, Dict[str, Any]]:
+        variables = _repo_vars(jobs)
+        variables.update({"uid": uid, "since": since})
+        return _history_query(len(jobs)), variables
+
+    while pending:
+        batch, pending = pending[:BRANCH_BATCH], pending[BRANCH_BATCH:]
+        nodes = _resilient(gh, batch, make, sleep, paged=True)
+        for job, node in zip(batch, nodes):
+            if not node:
+                stats["skipped"] += 1
+                done += 1
+                continue
+            ref = node.get("ref")  # nulo: a branch sumiu entre as consultas
+            hist = (((ref or {}).get("target")) or {}).get("history") or {}
+            out.extend((job["repo"], n) for n in hist.get("nodes") or [] if n)
+            job["pages"] += 1
+            info = hist.get("pageInfo") or {}
+            if info.get("hasNextPage") and info.get("endCursor"):
+                if job["pages"] < HISTORY_MAX_PAGES:
+                    job["cursor"] = info["endCursor"]
+                    pending.append(job)
+                    continue
+                flags.add(LIMIT_HISTORY_CAP)
+            done += 1
+        progress("histórico: %d branches…" % done)
+    return out
+
+
+def _utc_second(ts: str) -> str:
+    return aggregate._parse_utc(ts).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def _commit_key(repo: str, ts: str, title: Optional[str]) -> Tuple[str, str, str]:
+    """(repo, data de autoria em UTC até o segundo, hash do título): sobrevive a rebase e
+    cherry-pick. O repo entra para não juntar commits iguais de repos diferentes (ex.: um
+    "chore: update CI" disparado por script em vários repos no mesmo segundo).
+
+    O título entra só como hash e só dos primeiros caracteres, porque o GitHub corta
+    `messageHeadline` longo com "…" e a busca REST devolve a mensagem inteira.
+    """
+    head = (title or "").split("\n", 1)[0].strip()
+    if head.endswith("…"):
+        head = head[:-1].rstrip()
+    return (repo.lower(), _utc_second(ts),
+            hashlib.sha256(head[:HEADLINE_KEY].encode("utf-8")).hexdigest())
+
+
 # ---------------------------------------------------------------- listagem de orgs
 
 def list_orgs(gh: Gh, year: int, now: datetime, sleep: Sleep = time.sleep,
@@ -370,7 +607,15 @@ def list_orgs_ex(gh: Gh, year: int, now: datetime, sleep: Sleep = time.sleep,
 def collect(gh: Gh, org_login: str, year: int, tz: str, now: datetime,
             hide_org: bool = False, sleep: Sleep = time.sleep,
             monotonic: Clock = time.monotonic,
-            progress: Optional[Progress] = None) -> Dict[str, Any]:
+            progress: Optional[Progress] = None,
+            branches: Optional[Sequence[str]] = DEFAULT_BRANCHES,
+            stats: Optional[Dict[str, int]] = None) -> Dict[str, Any]:
+    """Monta o `dados.json` da pessoa na org.
+
+    `branches`: padrões das branches de integração lidas além da padrão; vazio/None desliga
+    o passo (só a busca, comportamento 0.2.x). `stats`, se passado, recebe só contadores do
+    passo de branches (para diagnóstico; nunca vai para o `dados.json`).
+    """
     zone = aggregate.get_zone(tz)
     win = aggregate.window(year, now)
     progress = progress or _stderr
@@ -420,11 +665,54 @@ def collect(gh: Gh, org_login: str, year: int, tz: str, now: datetime,
     if rest.incomplete:
         flags.add(LIMIT_INCOMPLETE)
     commits: Dict[str, Dict[str, Any]] = {}
+    keys: Set[Tuple[str, str, str]] = set()  # (repo, data UTC, hash do título): só em memória
     for c in raw_commits:
         sha = c.get("sha")
         when = (((c.get("commit") or {}).get("author")) or {}).get("date")
         if sha and in_window(when) and sha not in commits:
             commits[sha] = {"date": when, "repo": c.get("repository") or {}}
+            keys.add(_commit_key(str((c.get("repository") or {}).get("full_name") or ""), str(when),
+                                 (c.get("commit") or {}).get("message")))
+
+    # commits de branches de integração (a busca só vê a branch padrão)
+    st = {"repos": 0, "branches": 0, "extra": 0, "dup_oid": 0, "dup_key": 0, "merges": 0, "skipped": 0}
+    patterns = [p for p in (branches or ()) if p and p.strip()]
+    branch_step = bool(patterns and viewer.get("id"))  # sem id não há como filtrar por autor
+    if branch_step:
+        active: Dict[str, str] = {}  # minúsculo -> owner/name
+        for name in [str((c["repo"] or {}).get("full_name") or "") for c in commits.values()] + \
+                [str((p.get("repository") or {}).get("nameWithOwner") or "") for p in prs]:
+            if "/" in name:
+                active.setdefault(name.lower(), name)
+        repos = [active[k] for k in sorted(active)]
+        st["repos"] = len(repos)
+        targets = _list_branches(gh, repos, patterns, sleep, progress, flags, st) if repos else []
+        st["branches"] = len(targets)
+        since = "%sT00:00:00Z" % months[0][0].isoformat()
+        extras = _read_histories(gh, targets, viewer["id"], since, sleep, progress, flags,
+                                 st) if targets else []
+        for repo, n in extras:
+            oid, when = n.get("oid"), n.get("authoredDate")
+            if not oid or not in_window(when):
+                continue
+            if ((n.get("parents") or {}).get("totalCount") or 0) > 1:
+                st["merges"] += 1  # promoção develop -> staging etc. inflaria a conta
+                continue
+            if oid in commits:
+                st["dup_oid"] += 1
+                continue
+            key = _commit_key(repo, str(when), n.get("messageHeadline"))
+            if key in keys:
+                st["dup_key"] += 1
+                continue
+            keys.add(key)
+            commits[oid] = {"date": when, "repo": {"full_name": repo}}
+            st["extra"] += 1
+        if targets:
+            progress("branches de integração: +%d commits (%d repetidos, %d merges ignorados)"
+                     % (st["extra"], st["dup_oid"] + st["dup_key"], st["merges"]))
+    if stats is not None:
+        stats.update(st)
 
     # repos (commits ∪ PRs) e linguagens ponderadas por commits
     repo_ids: Dict[str, str] = {}            # nome (minúsculo) -> node id
@@ -477,8 +765,16 @@ def collect(gh: Gh, org_login: str, year: int, tz: str, now: datetime,
         "contributions": len(commits) + pr["prs_opened"] + len(review_counts) + n_issues,
     }
 
-    limits = list(LIMITS)
-    for extra in (LIMIT_CAP, LIMIT_INCOMPLETE):
+    if not branch_step:
+        first_limit = LIMIT_BRANCHES_OFF
+    elif tuple(p.strip().lower() for p in patterns) == DEFAULT_BRANCHES:
+        first_limit = LIMIT_BRANCHES_DEFAULT
+    else:
+        first_limit = LIMIT_BRANCHES_CUSTOM
+    if st["skipped"]:
+        flags.add(LIMIT_BRANCH_SKIPPED)
+    limits = [first_limit] + list(LIMITS)
+    for extra in (LIMIT_CAP, LIMIT_INCOMPLETE, LIMIT_REFS_CAP, LIMIT_HISTORY_CAP, LIMIT_BRANCH_SKIPPED):
         if extra in flags:
             limits.append(extra)
 

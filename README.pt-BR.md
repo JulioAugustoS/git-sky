@@ -62,11 +62,13 @@ Também dá para rodar o script direto, a partir de um clone deste repositório:
 
 ```
 python3 skills/generate/scripts/gitsky.py coletar                # lista as orgs
-python3 skills/generate/scripts/gitsky.py coletar --org <login>  # --ano, --tz, --saida, --sem-org
+python3 skills/generate/scripts/gitsky.py coletar --org <login>  # --ano, --tz, --saida, --sem-org, --branches, --so-padrao
 python3 skills/generate/scripts/gitsky.py montar --abrir         # --saida
 ```
 
 `--sem-org` esconde o nome e o avatar da org (vira "sua org").
+
+Além da branch padrão, por padrão entram os commits das branches de integração: `develop, dev, development, staging, stg, stage, homolog, hml, qa, release, release/*, releases/*` (glob, sem diferenciar maiúsculas). `--branches "develop,stg,release/*"` substitui essa lista; `--so-padrao` lê só a branch padrão (comportamento da 0.2.x). Os dois juntos dão erro.
 
 ## Requisitos
 
@@ -99,7 +101,8 @@ O gráfico verde do perfil filtrado pela org não serve de referência: ele esco
 
 ## Limites
 
-- Commits vêm da busca de commits do GitHub, que indexa só a branch padrão de cada repositório; squash merge conta 1 commit.
+- Commits vêm da branch padrão (busca de commits do GitHub, que só indexa ela) e das branches de integração (`develop`, `staging`, `release/*`…) dos repositórios onde você tem atividade (commits ou PRs na janela). Merge commits dessas branches não contam. O mesmo commit em várias branches conta uma vez (mesmo SHA, ou mesma data de autoria e título, o que cobre rebase e cherry-pick). Squash merge conta 1 commit, e squash de release (N commits viram um novo em outra branch) pode contar 1 a mais. Repositório com mais de 1.000 branches é lido só em parte.
+- A conferência pela busca abaixo só cobre a branch padrão, então o total de commits pode ficar acima do número da aba Commits.
 - O calendário soma commits, PRs abertos e issues (reviews não têm data confiável aqui).
 - O GitHub permite 30 buscas de commits por minuto, então a coleta é espaçada e leva alguns minutos numa org grande.
 - Linguagens vêm dos repositórios onde você commitou, não do código que você escreveu. O top 5 pode somar menos de 100%.

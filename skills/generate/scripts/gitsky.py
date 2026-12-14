@@ -2,6 +2,7 @@
 
 Uso:
   gitsky.py coletar [--org LOGIN] [--ano N] [--tz IANA] [--saida DIR] [--sem-org]
+                    [--branches "develop,stg,release/*" | --so-padrao]
   gitsky.py montar [--saida DIR] [--abrir]
 """
 from __future__ import annotations
@@ -15,7 +16,7 @@ import time
 import urllib.request
 import webbrowser
 from datetime import datetime
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Tuple
 
 import build
 import collect
@@ -117,7 +118,7 @@ def _coletar(args: argparse.Namespace, gh: Gh, now: Optional[datetime],
             print("escolha uma org com --org")
             return 2
         dados = collect.collect(gh, args.org, year, tz, now, hide_org=args.sem_org,
-                                sleep=sleep, monotonic=monotonic)
+                                sleep=sleep, monotonic=monotonic, branches=args.branch_patterns)
     except collect.OrgNotFound as err:
         print("org não encontrada entre as suas orgs: %s (rode sem --org para listar)" % args.org,
               file=sys.stderr)
@@ -174,6 +175,20 @@ def _montar(args: argparse.Namespace, opener: Callable[[str], object]) -> int:
     return 0
 
 
+def _branch_patterns(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Tuple[str, ...]:
+    """Padrões de branch do `coletar`: lista padrão, `--branches` ou nada (`--so-padrao`)."""
+    if args.so_padrao and args.branches is not None:
+        parser.error("use --branches ou --so-padrao, não os dois")
+    if args.so_padrao:
+        return ()
+    if args.branches is None:
+        return collect.DEFAULT_BRANCHES
+    patterns = tuple(p.strip() for p in args.branches.split(",") if p.strip())
+    if not patterns:
+        parser.error("--branches vazio: passe ao menos um padrão (ou use --so-padrao)")
+    return patterns
+
+
 def main(argv: Optional[List[str]] = None, gh: Optional[Gh] = None,
          now: Optional[datetime] = None,
          fetch: Optional[Callable[[str], bytes]] = None,
@@ -188,10 +203,17 @@ def main(argv: Optional[List[str]] = None, gh: Optional[Gh] = None,
     c.add_argument("--tz", help="fuso IANA (padrão: o do sistema)")
     c.add_argument("--saida", default="~/git-sky", help="pasta de saída (padrão: ~/git-sky)")
     c.add_argument("--sem-org", action="store_true", help="não inclui nome/avatar da org")
+    c.add_argument("--branches", metavar="PADRÕES",
+                   help="branches lidas além da padrão, separadas por vírgula (glob; substitui a lista "
+                        "padrão: %s)" % ",".join(collect.DEFAULT_BRANCHES))
+    c.add_argument("--so-padrao", action="store_true",
+                   help="só a branch padrão de cada repo (sem branches de integração)")
     m = sub.add_parser("montar", help="gera o HTML dos cartões a partir de dados.json")
     m.add_argument("--saida", default="~/git-sky", help="pasta com dados.json (padrão: ~/git-sky)")
     m.add_argument("--abrir", action="store_true", help="abre o HTML no navegador")
     args = parser.parse_args(argv)
+    if args.cmd == "coletar":
+        args.branch_patterns = _branch_patterns(c, args)
     if args.cmd == "montar":
         return _montar(args, opener or webbrowser.open)
     return _coletar(args, gh or Gh(), now, fetch or default_fetch,
